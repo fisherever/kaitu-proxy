@@ -102,6 +102,17 @@ sudo ~/.config/mihomo-tun/stop-b.sh
 
 Only a few values need changing per device: the `D` / `K` / `MH` paths inside the scripts, the plist `Label`s, and the NIC name in `relink_wifi()` (`en0` is Wi-Fi; wired adapters differ).
 
+Two more that only show up on a second machine:
+
+- **`PREVIOUS_PROXY` in `stop-b.sh`** — the rollback target. B mode replaces whatever proxy the
+  machine was already running, and that is not always Kaitu's own TUN. Set it to `kaitu`
+  (default), `clash` (with `CLASH_APP` pointing at the .app), or `none`. Getting this wrong means
+  a rollback either leaves the machine offline or starts two clients fighting over the same ports.
+- **Port and startup conflicts with a pre-existing client** — if the machine already runs a
+  Clash-family client that listens on 7897 and starts at login, it will fight the daemon after a
+  reboot. Either disable its auto-start or move `mixed-port`. Keep the old client installed until
+  acceptance passes, then disable it deliberately — it is the rollback path.
+
 ## Acceptance checklist
 
 Run this on the new machine after the daemons are loaded. It prints one line per check and exits
