@@ -1,0 +1,159 @@
+# Example mihomo config for the mihomo + Kaitu two-layer proxy.
+#
+#   cp config.yaml.example ~/.config/mihomo-tun/config.yaml
+#   sed -i '' "s/REPLACE_WITH_A_RANDOM_STRING/$(openssl rand -hex 24)/" ~/.config/mihomo-tun/config.yaml
+#
+# Requires ruleset/{Local-IP,China-Site,China-IP}.mrs and GeoSite.dat in the same -d directory.
+# Validate before starting:  mihomo -t -d ~/.config/mihomo-tun -f ~/.config/mihomo-tun/config.yaml
+#
+# The proxy group is named PROXY on purpose: every rule below references that name, and the
+# keepalive/audit commands in this repo assume it.
+
+# Architecture B: mihomo owns TUN and rules; Kaitu provides only the SOCKS5 egress (127.0.0.1:1080)
+# Rules = merged Clash rules from mini and Air, minus the lexin/fenqile set (lexin*/fenqile/jumpserver/10.9.111.239/39000)
+mixed-port: 7897            # keep the legacy port so tools with 7897 hardcoded keep working
+allow-lan: false
+mode: rule
+log-level: warning
+ipv6: false
+external-controller: 127.0.0.1:9099
+secret: "REPLACE_WITH_A_RANDOM_STRING"   # openssl rand -hex 24
+find-process-mode: strict
+profile:
+  store-selected: true
+  store-fake-ip: true
+
+tun:
+  enable: true
+  stack: gvisor
+  auto-route: true
+  auto-detect-interface: true
+  strict-route: true
+  dns-hijack: ["any:53"]
+
+dns:
+  enable: true
+  ipv6: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-filter:
+    - "+.ts.net"
+    - "+.tailscale.com"
+    - "+.tailscale.io"
+    - "+.lan"
+    - "+.arpa"
+  # Default resolution: DoH forced through the Kaitu egress so DNS never leaks to the local ISP
+  nameserver:
+    - "https://1.1.1.1/dns-query#KAITU"
+    - "https://8.8.8.8/dns-query#KAITU"
+  # Domestic hosts use domestic DNS (they resolve direct anyway, so this is not a leak)
+  nameserver-policy:
+    "geosite:cn,private": ["223.5.5.5", "119.29.29.29", "114.114.114.114"]
+  # Bootstrap DNS for resolving the DoH endpoints themselves (literal IPs, fallback only)
+  default-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+
+proxies:
+  - name: KAITU
+    type: socks5
+    server: 127.0.0.1
+    port: 1080
+    udp: true
+
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: [KAITU, DIRECT]
+
+rule-providers:
+  Local-IP:   {type: file, behavior: ipcidr, format: mrs, path: ./ruleset/Local-IP.mrs}
+  China-Site: {type: file, behavior: domain, format: mrs, path: ./ruleset/China-Site.mrs}
+  China-IP:   {type: file, behavior: ipcidr, format: mrs, path: ./ruleset/China-IP.mrs}
+
+rules:
+  # --- QUIC: rejected on purpose ---
+  # The UDP path is mihomo -> SOCKS5 UDP ASSOCIATE -> Kaitu. In practice h3 resources stall
+  # for 20s+ through it (measured: 52 h3 assets max 25s, the single h2 asset 269ms), while
+  # TCP is fine. Rejecting UDP/443 makes clients fall back to TCP/h2 immediately.
+  - AND,((NETWORK,udp),(DST-PORT,443)),REJECT
+  # --- Google, all of it: must precede the China-Site ruleset ---
+  # China-Site (136103 entries) classifies gstatic/googleapis as domestic -> DIRECT -> 5s timeout.
+  # Gmail/Chrome/fonts pull a dozen such resources per load; this is the direct cause of the latency spikes.
+  - GEOSITE,google,PROXY
+  - DOMAIN-SUFFIX,gstatic.com,PROXY
+  - DOMAIN-SUFFIX,googleapis.com,PROXY
+  - DOMAIN-SUFFIX,googleusercontent.com,PROXY
+  - DOMAIN-SUFFIX,googletagmanager.com,PROXY
+  - DOMAIN-SUFFIX,google-analytics.com,PROXY
+  - DOMAIN-SUFFIX,gvt1.com,PROXY
+  - DOMAIN-SUFFIX,gvt2.com,PROXY
+  # --- Process level: AI tooling forced through the node ---
+  - PROCESS-PATH-REGEX,(?i)/Applications/ChatGPT\.app,PROXY
+  - PROCESS-NAME,ChatGPT,PROXY
+  - PROCESS-NAME,Codex (Service),PROXY
+  - PROCESS-NAME,codex,PROXY
+  # --- Process level: Tailscale forced direct ---
+  - PROCESS-NAME,Tailscale,DIRECT
+  - PROCESS-NAME,IPNExtension,DIRECT
+  - PROCESS-NAME,io.tailscale.ipn.macsys,DIRECT
+  - PROCESS-NAME,io.tailscale.ipn.macsys.network-extension,DIRECT
+  # --- AI services ---
+  - DOMAIN-SUFFIX,openai.com,PROXY
+  - DOMAIN-SUFFIX,chatgpt.com,PROXY
+  - DOMAIN-SUFFIX,oaistatic.com,PROXY
+  - DOMAIN-SUFFIX,oaiusercontent.com,PROXY
+  - DOMAIN-SUFFIX,anthropic.com,PROXY
+  - DOMAIN-SUFFIX,claude.ai,PROXY
+  - DOMAIN-SUFFIX,claudeusercontent.com,PROXY
+  - DOMAIN-SUFFIX,muse.ai,PROXY
+  - DOMAIN,poke.com,PROXY
+  - DOMAIN,steofun.ai,PROXY
+  - DOMAIN-SUFFIX,antigravity.google,PROXY
+  # --- Developer tooling ---
+  - DOMAIN-SUFFIX,cursor.sh,PROXY
+  - DOMAIN-SUFFIX,cursor.com,PROXY
+  - DOMAIN-SUFFIX,cursorapi.com,PROXY
+  - DOMAIN-KEYWORD,cursor,PROXY
+  - DOMAIN-SUFFIX,windsurf.com,PROXY
+  - DOMAIN-SUFFIX,discord.com,PROXY
+  - DOMAIN-SUFFIX,discordapp.com,PROXY
+  - DOMAIN-SUFFIX,discordapp.net,PROXY
+  - DOMAIN-SUFFIX,discord.gg,PROXY
+  - DOMAIN-SUFFIX,discord.media,PROXY
+  # --- Residential proxy gateways ---
+  - DOMAIN-SUFFIX,kookeey.info,PROXY
+  - IP-CIDR,165.154.125.202/32,PROXY,no-resolve
+  - IP-CIDR,179.255.100.91/32,DIRECT,no-resolve
+  # --- Direct allowlist ---
+  - DOMAIN-SUFFIX,tailscale.com,DIRECT
+  - DOMAIN-SUFFIX,tailscale.io,DIRECT
+  - DOMAIN-SUFFIX,ts.net,DIRECT
+  - DOMAIN-KEYWORD,tailscale,DIRECT
+  - DOMAIN-SUFFIX,oracle.com,DIRECT
+  - DOMAIN-SUFFIX,oraclecloud.com,DIRECT
+  - DOMAIN-SUFFIX,oraclecloud.eu,DIRECT
+  - DOMAIN,miwifi.com,DIRECT
+  - DOMAIN,www.miwifi.com,DIRECT
+  - DOMAIN,windyhome.myds.me,DIRECT
+  - DOMAIN-SUFFIX,windyhome.myds.me,DIRECT
+  - DOMAIN,clubsim.com.hk,DIRECT
+  - DOMAIN,neverless.com,DIRECT
+  - DOMAIN-SUFFIX,notion.so,DIRECT
+  - DOMAIN-SUFFIX,notion.com,DIRECT
+  - DOMAIN-SUFFIX,notion,DIRECT
+  - DOMAIN-SUFFIX,apple.com,DIRECT
+  - DOMAIN-SUFFIX,icloud.com,DIRECT
+  - DOMAIN-SUFFIX,icloud-content.com,DIRECT
+  - DOMAIN-SUFFIX,apple-cloudkit.com,DIRECT
+  # --- Private ranges ---
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - IP-CIDR,100.64.0.0/10,DIRECT,no-resolve
+  # --- Domestic ---
+  - RULE-SET,Local-IP,DIRECT,no-resolve
+  - RULE-SET,China-Site,DIRECT
+  - RULE-SET,China-IP,DIRECT
+  # --- Fallback ---
+  - MATCH,PROXY

@@ -42,8 +42,10 @@ Prerequisites: Kaitu installed and connected from the App; mihomo kernel install
 ```bash
 # 1. Config directory
 mkdir -p ~/.config/mihomo-tun
-# place config.yaml here (see references/mihomo-config.md)
-# place ruleset/{Local-IP,China-Site,China-IP}.mrs and GeoSite.dat here
+cp config.yaml.example ~/.config/mihomo-tun/config.yaml
+sed -i '' "s/REPLACE_WITH_A_RANDOM_STRING/$(openssl rand -hex 24)/" ~/.config/mihomo-tun/config.yaml
+# place ruleset/{Local-IP,China-Site,China-IP}.mrs and GeoSite.dat here (see step 3)
+# the example carries the full 71-rule set, not a subset
 
 # 2. Validate
 mihomo -t -d ~/.config/mihomo-tun -f ~/.config/mihomo-tun/config.yaml
@@ -83,7 +85,8 @@ sudo ~/.config/mihomo-tun/stop-b.sh
 
 | Path | Purpose |
 |---|---|
-| `SKILL.md` | the full skill: deployment steps, 11 pitfalls, cross-platform notes |
+| `config.yaml.example` | complete config with all 71 rules; copy and replace the `secret` placeholder |
+| `SKILL.md` | the full skill: deployment steps, 14 pitfalls, cross-platform notes |
 | `references/mihomo-config.md` | `config.yaml` annotated section by section, rule order, hot reload, debug logging |
 | `references/leak-verification.md` | seven audit checks for egress, DNS and IPv6, with pass criteria |
 | `references/page-load-diagnosis.md` | per-resource protocol and timing recipe for "the page is slow but curl is fine" |

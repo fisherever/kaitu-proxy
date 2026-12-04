@@ -1,6 +1,8 @@
 # mihomo config.yaml — essential sections (B architecture)
 
-Only the mandatory parts and the easy-to-get-wrong ones. A complete working example lives on the reference machine at `~/.config/mihomo-tun/config.yaml`.
+Only the mandatory parts and the easy-to-get-wrong ones. For a complete, valid file use
+`config.yaml.example` at the repo root (all 71 rules); the reference machine's own copy lives at
+`~/.config/mihomo-tun/config.yaml`.
 
 ## Header
 
