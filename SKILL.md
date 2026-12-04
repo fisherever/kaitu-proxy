@@ -144,6 +144,8 @@ After it: p90 2937 ms -> 945 ms, slowest 18.9 s -> 0.96 s, full load 1.7 s. Cost
 **14. Do not trust a single latency or throughput sample on this kind of link.**
 The same path measured 0.61x to 2.03x throughput within minutes, and cold page loads swung 1.1 s to 2.9 s. Interleave A/B measurements (alternate configurations round by round, compare medians) or conclusions will follow noise. Two of my own hypotheses (process-lookup cost, TUN stack choice) died under proper interleaving despite looking convincing in one-shot samples.
 
+**15. DIRECT egress can die while everything else looks healthy.** After the physical interface is re-enumerated (USB NIC replug, Wi-Fi off/on), mihomo keeps dialling DIRECT over the interface index it captured at launch. Every DIRECT connection then fails at the kernel with `connect: network is unreachable` — domestic sites return nothing, while proxied traffic (which dials `127.0.0.1:1080`, no binding) is completely unaffected. Diagnose by the asymmetry, not by the symptom: `/rules` still shows `match RuleSet/China-Site`, `tcpdump` on the NIC shows **zero SYN packets**, and `k2b-node status` reports `connected`. The fix is a daemon restart, which re-detects the interface. Do not "fix" the rule set — the routing decision was correct all along. The watchdog now probes DIRECT every 60 s and restarts mihomo when two consecutive probes fail while the proxy path still works, rate-limited to once per 15 min.
+
 ## Other platforms
 
 The shape is unchanged; only the plumbing differs.

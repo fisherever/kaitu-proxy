@@ -163,9 +163,17 @@ print('  [FAIL] IPv6 can still reach the internet' if leak else '  [PASS] IPv6 e
 PY
 
 echo "== 10. regression =="
-for u in https://www.baidu.com/ https://www.feishu.cn/ https://github.com/; do
-  c=$(curl -s -o /dev/null -m 12 -w '%{http_code}' "$u" 2>/dev/null)
-  case "$c" in 2*|3*) ok "$u -> $c";; *) bad "$u -> $c";; esac
+# Transport success and HTTP status are different things: a WAF answering 501 still proves the
+# route works, while curl exiting non-zero means the tunnel never delivered the request.
+for u in https://www.baidu.com/ https://www.feishu.cn/ https://github.com/ http://www.qq.com/; do
+  code=$(curl -s -o /dev/null -m 12 -w '%{http_code}' "$u" 2>/dev/null); rc=$?
+  if [ "$rc" -ne 0 ]; then
+    bad "$u -> transport failed (curl exit $rc)"
+  elif [ "${code:-0}" -ge 500 ]; then
+    warn "$u -> $code (reachable; origin or WAF returned 5xx)"
+  else
+    ok "$u -> $code"
+  fi
 done
 GW=$(netstat -rn -f inet 2>/dev/null | awk '/^default/ && $4=="en0"||$4=="en5"{print $2; exit}')
 [ -n "$GW" ] && { curl -s -o /dev/null -m 5 "http://$GW/" && ok "LAN gateway $GW reachable" || warn "LAN gateway $GW not answering HTTP (may be normal)"; }

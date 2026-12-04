@@ -145,9 +145,30 @@ apply_dns || echo "warning: DNS not ready, the watchdog keeps retrying"
 # state does not turn into a reboot loop of network drops
 (
   last_relink=$(date +%s)
+  direct_fail=0
   while kill -0 $MP 2>/dev/null; do
     sleep 60
     rotate_log
+    # DIRECT egress health. A stale interface binding (USB NIC re-enumerated, Wi-Fi toggled off)
+    # makes every DIRECT dial fail with ENETUNREACH while the proxied path stays healthy: domestic
+    # sites go dark and everything else looks fine. Two consecutive failures plus a working proxy
+    # path means restart, not a network outage.
+    if curl -s -o /dev/null -m 5 http://223.5.5.5/ 2>/dev/null; then
+      direct_fail=0
+    else
+      direct_fail=$((direct_fail+1))
+      if [ "$direct_fail" -ge 2 ] && curl -s -o /dev/null -m 6 https://www.gstatic.com/generate_204 2>/dev/null; then
+        now=$(date +%s)
+        last_fix=$(cat "$D/.last-direct-fix" 2>/dev/null || echo 0)
+        if [ $((now - last_fix)) -gt 900 ]; then
+          echo "$now" > "$D/.last-direct-fix"
+          echo "$(date '+%F %T') watchdog: DIRECT dead while proxy works, restarting mihomo (stale interface binding)"
+          kill $MP 2>/dev/null
+          exit 0
+        fi
+        echo "$(date '+%F %T') watchdog: DIRECT dead but a restart was already tried within 15 min"
+      fi
+    fi
     # A newly joined network service (fresh Wi-Fi / adapter) comes up IPv6 Automatic and
     # would silently reopen the v6 bypass
     if ifconfig 2>/dev/null | grep "inet6" | grep -qv "fe80\|::1\|fdfe\|fd7a"; then
