@@ -139,6 +139,17 @@ rules:
 
 `China-Site` holds ~136k entries and includes Google static-asset hosts, so anything that must be proxied has to appear above it.
 
+### Where the assets come from, and when they go stale
+
+| Asset | Provenance | Refresh |
+|---|---|---|
+| `GeoSite.dat` | standard v2fly/MetaCubeX geosite data (4.1 MB) | replace with a newer `geosite.dat` from a MetaCubeX / meta-rules-dat release; safe to update independently |
+| `ruleset/China-IP.mrs` | CN IP ranges, mrs format | regenerate from an updated CN IP list |
+| `ruleset/China-Site.mrs` | **custom merge** of the mini and Air Clash rule sets, 136 103 entries | cannot be regenerated from a public list — this file is a snapshot; treat it as source, and re-merge deliberately if you extend it |
+| `ruleset/Local-IP.mrs` | 18 LAN ranges | hand-maintained, 164 bytes |
+
+Because `China-Site.mrs` is a snapshot of a hand-merged set, a new device should take it verbatim from this repo rather than substituting `geosite:cn` — behaviour would otherwise diverge (that set is exactly what forced the Google rules to be ordered first).
+
 ### Why UDP/443 is rejected
 
 In this architecture QUIC travels `mihomo -> SOCKS5 UDP ASSOCIATE -> Kaitu`. That path is

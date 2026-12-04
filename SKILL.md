@@ -57,7 +57,7 @@ Critical: Kaitu must stay in `mode: proxy`. The moment it builds its own TUN it 
 
 2. **Install the mihomo kernel** at `~/.local/bin/mihomo`; `mihomo -v` prints a version.
 
-3. **Create the config dir** and drop in `ruleset/{Local-IP,China-Site,China-IP}.mrs` plus `GeoSite.dat`. Both `GEOSITE,google` and `nameserver-policy geosite:cn` depend on that file; the kernel refuses to start without it.
+3. **Create the config dir and copy the routing assets** — `cp -R ruleset GeoSite.dat ~/.config/mihomo-tun/`. The rule providers are referenced as `./ruleset/*.mrs` relative to the `-d` directory, and both `GEOSITE,google` and `nameserver-policy geosite:cn` read `GeoSite.dat` from that same directory; the kernel refuses to start without it.
 
 4. **Write `config.yaml`**: copy `config.yaml.example` (full 71-rule set) and replace the `secret` placeholder, then read `references/mihomo-config.md` for why each section is the way it is. Four non-negotiables:
    socks5 upstream `127.0.0.1:1080` with `udp: true`; `tun.enable` plus `dns-hijack: ["any:53"]`; `nameserver` entries carrying the `#KAITU` suffix so DoH leaves through the proxy; `GEOSITE,google` above every `RULE-SET` line.

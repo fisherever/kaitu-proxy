@@ -40,12 +40,12 @@ The fixes live in `references/` and in `templates/start-b.sh`.
 Prerequisites: Kaitu installed and connected from the App; mihomo kernel installed.
 
 ```bash
-# 1. Config directory
+# 1. Config directory + routing assets (all from this clone)
 mkdir -p ~/.config/mihomo-tun
 cp config.yaml.example ~/.config/mihomo-tun/config.yaml
 sed -i '' "s/REPLACE_WITH_A_RANDOM_STRING/$(openssl rand -hex 24)/" ~/.config/mihomo-tun/config.yaml
-# place ruleset/{Local-IP,China-Site,China-IP}.mrs and GeoSite.dat here (see step 3)
-# the example carries the full 71-rule set, not a subset
+cp -R ruleset GeoSite.dat ~/.config/mihomo-tun/
+# config.yaml.example carries the full 71-rule set, not a subset
 
 # 2. Validate
 mihomo -t -d ~/.config/mihomo-tun -f ~/.config/mihomo-tun/config.yaml
@@ -86,6 +86,8 @@ sudo ~/.config/mihomo-tun/stop-b.sh
 | Path | Purpose |
 |---|---|
 | `config.yaml.example` | complete config with all 71 rules; copy and replace the `secret` placeholder |
+| `ruleset/*.mrs` | China-Site / China-IP / Local-IP rule providers, consumed via `./ruleset/` relative to `-d` |
+| `GeoSite.dat` | geosite data for `GEOSITE,google` and `nameserver-policy geosite:cn`; must sit in the `-d` directory |
 | `SKILL.md` | the full skill: deployment steps, 14 pitfalls, cross-platform notes |
 | `references/mihomo-config.md` | `config.yaml` annotated section by section, rule order, hot reload, debug logging |
 | `references/leak-verification.md` | seven audit checks for egress, DNS and IPv6, with pass criteria |
