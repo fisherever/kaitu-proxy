@@ -92,6 +92,7 @@ sudo ~/.config/mihomo-tun/stop-b.sh
 | `references/mihomo-config.md` | `config.yaml` annotated section by section, rule order, hot reload, debug logging |
 | `references/leak-verification.md` | seven audit checks for egress, DNS and IPv6, with pass criteria |
 | `references/page-load-diagnosis.md` | per-resource protocol and timing recipe for "the page is slow but curl is fine" |
+| `scripts/acceptance-check.sh` | eleven-group self-check for a freshly deployed device; exits with the failure count |
 | `templates/start-b.sh` | root launcher: start mihomo, four-stage DNS repair, disable IPv6, log rotation, watchdog |
 | `templates/stop-b.sh` | roll back to A mode: restore DNS/v6, unload the daemon, Kaitu back to TUN |
 | `templates/kaitu-proxy-keep.sh` | every 120 s, keep Kaitu in proxy mode |
@@ -101,24 +102,37 @@ sudo ~/.config/mihomo-tun/stop-b.sh
 
 Only a few values need changing per device: the `D` / `K` / `MH` paths inside the scripts, the plist `Label`s, and the NIC name in `relink_wifi()` (`en0` is Wi-Fi; wired adapters differ).
 
-## Verification
+## Acceptance checklist
 
-At minimum, after any rule change, node switch or daemon restart:
+Run this on the new machine after the daemons are loaded. It prints one line per check and exits
+with the number of failures, so it can gate a rollout:
 
 ```bash
-# egress geography
-curl -s https://api.ipify.org; echo
-# the subnet Google itself observed (hardest evidence)
-curl -s 'https://dns.google/resolve?name=o-o.myaddr.l.google.com&type=TXT'
-# DNS hijack test: all four public resolvers must answer with fake-ip
-for s in 8.8.8.8 1.1.1.1 114.114.114.114 223.5.5.5; do
-  printf '%-18s ' "@$s"; dig +short +time=3 +tries=1 A www.google.com @$s | head -1
-done
-# IPv6 must be empty
-ifconfig | grep inet6 | grep -v 'fe80\|::1\|fdfe\|fd7a'
+./scripts/acceptance-check.sh                    # core checks
+./scripts/acceptance-check.sh --country US       # also assert the egress country
+sudo ./scripts/acceptance-check.sh --tcpdump en5 # also capture plaintext DNS on the wire
 ```
 
-Full pass criteria in `references/leak-verification.md`.
+| Group | What passing means |
+|---|---|
+| 1. files | `config.yaml`, `GeoSite.dat` and the three `.mrs` files are present and non-empty |
+| 2. binaries and Kaitu | mihomo on PATH or in `~/.local/bin`; Kaitu `connected` and in `proxy` mode; SOCKS5 1080 accepting |
+| 3. tunnel and controller | TUN holds `198.18.0.1`; the controller answers with the configured secret; `mode=rule`; `ipv6=false` |
+| 4. rules | the UDP/443 reject is rule **#1**; `GEOSITE,google` exists |
+| 5. egress | a public IP is reachable and, with `--country`, matches |
+| 6. far end | Google's own resolver reports an `edns0-client-subnet` in the egress range — the hardest geography evidence available |
+| 7. DNS hijack | all four resolvers (8.8.8.8, 1.1.1.1, 114.114.114.114, 223.5.5.5) answer with fake-ip; a real IP means a leak |
+| 8. attribution | each critical host is matched by the rule you expect, read per connection — not by summing counters |
+| 9. IPv6 | no global v6 address, and a v6 connect to the internet fails |
+| 10. regression | domestic sites load **direct**, the LAN gateway answers, Tailscale stays up |
+| 11. wire (`--tcpdump`) | no plaintext DNS for proxied hosts leaves the interface |
+
+One check cannot be automated: open a page in a browser with the cache disabled and confirm every
+resource reports **h2**. Any `h3` means the QUIC rule is not first. Recipe:
+`references/page-load-diagnosis.md`.
+
+A `000` on a domestic site in group 10 is a real failure, not noise — hand-check the direct path
+before shipping the device. Full pass criteria live in `references/leak-verification.md`.
 
 ## Using it as a Hermes skill
 

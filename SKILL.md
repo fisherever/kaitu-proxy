@@ -74,6 +74,8 @@ Critical: Kaitu must stay in `mode: proxy`. The moment it builds its own TUN it 
 
 8. **Install the user-level keepalive** `local.mihomo.kaitu-proxy-keep` (`templates/kaitu-proxy-keep.sh`, `StartInterval 120`).
 
+8b. **Run the acceptance check before calling it done**: `./scripts/acceptance-check.sh`. It prints PASS/FAIL per check and exits with the failure count; a non-zero exit means the device is not ready. The one manual item is the browser h2 check.
+
 9. **Hot-reload rule changes instead of restarting**:
    ```bash
    curl -X PUT -H "Authorization: Bearer <secret>" \
