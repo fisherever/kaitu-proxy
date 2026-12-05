@@ -1,16 +1,18 @@
 #!/bin/bash
 # B-architecture launcher (root) — Kaitu (SOCKS5 1080) → mihomo (TUN + rules + fake-ip DNS)
 #
-# Per-device changes: the three variables above (D, K, MH), and the NIC name in relink_wifi().
+# Per-device changes: the three variables below (H, K, MH), PREVIOUS_PROXY in rollback.sh, and
+# nothing else — the link rebuild detects the default-route interface and its medium at runtime.
 #
 # DNS is the most fragile part: service config says 198.18.0.2, but the active resolver can
 # still be pinned to DHCP (macOS only pushes prefs down to the State layer when the link is
 # rebuilt). Hence four escalating stages:
 #   1) networksetup writes service config (skipping Tailscale so MagicDNS survives)
 #   2) HUP configd + flush the resolver cache
-#   3) still broken -> bounce the NIC to rebuild the link
+#   3) still broken -> bounce the default-route interface to rebuild the link
 #   4) background watchdog re-checks every 60s using REAL resolution, not the config
-# Per-device: substitute __HOME__ (see README) and set the NIC name in relink_wifi().
+#
+# Per-device: substitute __HOME__ (see README). rollback.sh must sit next to config.yaml.
 #
 # The home directory is a placeholder, not $HOME: launchd runs this script as root,
 # where $HOME is /var/root.
@@ -19,7 +21,9 @@ D=$H/.config/mihomo-tun
 K=/Applications/Kaitu.app/Contents/MacOS/k2
 MH=$H/.local/bin/mihomo
 
-# Log rotation: boot.log is root-owned and mihomo inherited this fd.
+# Shared rollback target. See rollback.sh — PREVIOUS_PROXY selects kaitu / clash / none.
+# shellcheck source=/dev/null
+[ -r "$D/rollback.sh" ] || { echo "warning: $D/rollback.sh missing; rollback will not restore the previous proxy"; }
 # Truncate (": >"), never rename — after a rename the process keeps writing to the old inode
 # and rotation achieves nothing. "exec >>" is O_APPEND, so a truncate resumes at offset 0
 # with no sparse hole.
@@ -82,25 +86,12 @@ flush_dns() {
   sleep 2
 }
 
-relink_wifi() {
-  echo "    rebuilding Wi-Fi link (en0)"
-  networksetup -setairportpower en0 off >/dev/null 2>&1
-  sleep 4
-  networksetup -setairportpower en0 on >/dev/null 2>&1
-  for i in $(seq 1 12); do
-    sleep 5
-    ifconfig en0 2>/dev/null | grep -q "inet 192.168" && break
-  done
-  echo "    link back: $(ifconfig en0 2>/dev/null | awk '/inet /{print $2; exit}')"
-  sleep 2
-}
-
 apply_dns() {
   local i
   for i in 1 2 3; do
     write_prefs; flush_dns
     dns_works && { echo "  DNS ok (round $i, prefs+flush)"; return 0; }
-    if [ "$i" = "2" ]; then relink_wifi; fi
+    if [ "$i" = "2" ]; then relink_link; fi
   done
   dns_works && { echo "  DNS ok (after link rebuild)"; return 0; }
   echo "  DNS still broken"
@@ -113,11 +104,52 @@ restore_dns() {
 }
 
 rollback() {
-  echo "HARD FAIL -> rolling back to A mode"
+  echo "HARD FAIL -> restoring the previous proxy"
   restore_dns
   restore_v6
-  URL=$(sed -n 's/^server: "\(.*\)"$/\1/p' "$D/kaitu-proxy.yaml" | head -1)
-  [ -n "$URL" ] && $K up "$URL" >/dev/null 2>&1
+  # shellcheck source=/dev/null
+  [ -r "$D/rollback.sh" ] && . "$D/rollback.sh" && restore_previous_proxy \
+    || echo "   rollback.sh missing - start your previous client manually"
+}
+
+# Link rebuild, medium-agnostic (issue #2).
+#
+# The original bounced Wi-Fi power on a hard-coded interface. Two ways that breaks:
+#   - a wired machine has no airport power to cycle, so the rebuild silently does nothing
+#   - bouncing "the Wi-Fi service" on a machine whose Wi-Fi is policy-pinned (on but not
+#     joined, kept that way deliberately) makes it auto-join the home SSID
+# So: find the interface carrying the default route, and bounce it the way that medium allows.
+# Never touch an interface that is not carrying the default route.
+default_nic() {
+  netstat -rn -f inet 2>/dev/null | awk '/^default/ && $NF !~ /^utun/ {print $NF; exit}'
+}
+
+nic_is_wifi() {
+  networksetup -listallhardwareports 2>/dev/null \
+    | awk -v d="$1" '/Hardware Port: (Wi-Fi|AirPort)/{f=1;next} f&&/Device:/{if($2==d)print "yes"; f=0}'
+}
+
+relink_link() {
+  local nic; nic=$(default_nic)
+  if [ -z "$nic" ]; then echo "    no default-route interface found, skipping rebuild"; return 1; fi
+  if [ -n "$(nic_is_wifi "$nic")" ]; then
+    echo "    rebuilding Wi-Fi link ($nic)"
+    networksetup -setairportpower "$nic" off >/dev/null 2>&1
+    sleep 4
+    networksetup -setairportpower "$nic" on >/dev/null 2>&1
+  else
+    echo "    rebuilding wired link ($nic down/up)"
+    ifconfig "$nic" down 2>/dev/null
+    sleep 3
+    ifconfig "$nic" up 2>/dev/null
+  fi
+  local i
+  for i in $(seq 1 12); do
+    sleep 5
+    ifconfig "$nic" 2>/dev/null | grep -q "inet " && break
+  done
+  echo "    link back: $(ifconfig "$nic" 2>/dev/null | awk '/inet /{print $2; exit}')"
+  sleep 2
 }
 
 pkill -f "$MH" 2>/dev/null && sleep 2
@@ -181,7 +213,7 @@ apply_dns || echo "warning: DNS not ready, the watchdog keeps retrying"
     dns_works && { echo "    fixed (prefs+flush)"; continue; }
     now=$(date +%s)
     if [ $((now - last_relink)) -gt 300 ]; then
-      relink_wifi; last_relink=$(date +%s)
+      relink_link; last_relink=$(date +%s)
       apply_dns >/dev/null 2>&1
       echo "    after rebuild: $(dns_works && echo ok || echo STILL_BAD)"
     else

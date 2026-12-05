@@ -59,23 +59,27 @@ mkdir -p /tmp/kaitu-proxy
 for f in templates/*; do sed "s|__HOME__|$HOME|g" "$f" > "/tmp/kaitu-proxy/$(basename "$f")"; done
 grep -c "__HOME__" /tmp/kaitu-proxy/* 2>/dev/null | grep -v ":0" && echo "WARNING: placeholder left" || echo "placeholders expanded"
 
-# 5. Install the daemons (needs root)
-sudo cp /tmp/kaitu-proxy/start-b.sh ~/.config/mihomo-tun/
-sudo cp /tmp/kaitu-proxy/stop-b.sh  ~/.config/mihomo-tun/
-sudo cp /tmp/kaitu-proxy/local.mihomo.k2b.plist /Library/LaunchDaemons/
-sudo launchctl bootstrap system /Library/LaunchDaemons/local.mihomo.k2b.plist
-
-# 6. Install the keepalive (user level)
-cp /tmp/kaitu-proxy/local.mihomo.kaitu-proxy-keep.plist ~/Library/LaunchAgents/
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.mihomo.kaitu-proxy-keep.plist
+# 5. Install the daemons — one self-checking script (needs root, interactive)
+sudo bash /tmp/kaitu-proxy/install-macos.sh
 ```
+
+`install-macos.sh` does the whole root flow in one shot and refuses to leave you offline: it
+preflights the Kaitu connection and the config files, stops the previous client (running the quit
+as the console user, because quitting a GUI app as root silently does nothing), stops a leftover
+Clash core, installs the daemon with `bootout` first so a re-run works, polls up to 35 s for the
+TUN, installs the user-level keepalive from root via `gui/$(id -u $SUDO_USER)`, and prints the
+before/after evidence in one block. If the TUN never comes up it removes the daemon, restores the
+previous proxy and exits non-zero. Re-running it is safe.
+
+Everything it prints matters: the machine's network is being cut over while it runs, so you may
+lose visibility into it. Do not pipe the output to a file you cannot reach.
 
 `__HOME__` is a placeholder on purpose: the launcher is started by launchd in the root domain,
 where `$HOME` is `/var/root`, so neither `$HOME` nor `~` expands correctly. `sed` at install time
 is the only form that works for both the scripts and the plists. `k2b-node` has no placeholder —
 it resolves paths via `expanduser()` at runtime.
 
-Roll back to plain Kaitu TUN mode:
+Roll back to the pre-B proxy (`PREVIOUS_PROXY` in `rollback.sh` selects `kaitu` / `clash` / `none`):
 
 ```bash
 sudo ~/.config/mihomo-tun/stop-b.sh
@@ -94,20 +98,26 @@ sudo ~/.config/mihomo-tun/stop-b.sh
 | `references/page-load-diagnosis.md` | per-resource protocol and timing recipe for "the page is slow but curl is fine" |
 | `scripts/acceptance-check.sh` | eleven-group self-check for a freshly deployed device; exits with the failure count |
 | `templates/start-b.sh` | root launcher: start mihomo, four-stage DNS repair, disable IPv6, log rotation, watchdog |
-| `templates/stop-b.sh` | roll back to A mode: restore DNS/v6, unload the daemon, Kaitu back to TUN |
+| `templates/stop-b.sh` | graceful rollback: restore DNS/v6, unload the daemon, restore the previous proxy |
+| `templates/rollback.sh` | shared rollback target (`PREVIOUS_PROXY` = kaitu / clash / none), sourced by start-b, stop-b and the installer |
+| `templates/install-macos.sh` | one-shot self-checking root installer: preflight, cutover, TUN poll, keepalive, evidence, auto-rollback |
 | `templates/kaitu-proxy-keep.sh` | every 120 s, keep Kaitu in proxy mode |
 | `templates/k2b-node` | `status` / `sync` / `list` CLI |
 | `templates/local.mihomo.k2b.plist` | root LaunchDaemon |
 | `templates/local.mihomo.kaitu-proxy-keep.plist` | user LaunchAgent |
 
-Only a few values need changing per device: the `D` / `K` / `MH` paths inside the scripts, the plist `Label`s, and the NIC name in `relink_wifi()` (`en0` is Wi-Fi; wired adapters differ).
+Only a few values need changing per device: the `D` / `K` / `MH` paths inside the scripts and the
+plist `Label`s. The link rebuild no longer needs a NIC name — it detects the default-route
+interface and its medium at runtime (Wi-Fi → airport power cycle, anything else → `ifconfig
+down/up`), and never touches an interface that is not carrying the default route.
 
 Two more that only show up on a second machine:
 
-- **`PREVIOUS_PROXY` in `stop-b.sh`** — the rollback target. B mode replaces whatever proxy the
-  machine was already running, and that is not always Kaitu's own TUN. Set it to `kaitu`
-  (default), `clash` (with `CLASH_APP` pointing at the .app), or `none`. Getting this wrong means
-  a rollback either leaves the machine offline or starts two clients fighting over the same ports.
+- **`PREVIOUS_PROXY` in `rollback.sh`** — the rollback target, shared by `start-b.sh`,
+  `stop-b.sh` and the installer. B mode replaces whatever proxy the machine was already running,
+  and that is not always Kaitu's own TUN. Set it to `kaitu` (default), `clash` (with `CLASH_APP`
+  pointing at the .app), or `none`. Getting this wrong means a rollback either leaves the machine
+  offline or starts two clients fighting over the same ports.
 - **Port and startup conflicts with a pre-existing client** — if the machine already runs a
   Clash-family client that listens on 7897 and starts at login, it will fight the daemon after a
   reboot. Either disable its auto-start or move `mixed-port`. Keep the old client installed until
@@ -158,6 +168,7 @@ Then "set up mihomo + Kaitu on this machine" or "audit egress IP and DNS leaks" 
 - This is a **personal configuration** and ships no node credentials. `kaitu-proxy.yaml` (which carries the full `k2v5://` URL and cert pins) is deliberately excluded from version control.
 - Switch nodes only via **App → Connect → `k2b-node sync`**. Cached cert pins go stale; hand-built URLs fail with `tls: failed to verify certificate`, and there is no fallback path, so the machine loses all connectivity.
 - A node switch is global: there is a single upstream SOCKS egress, so moving Gmail also moves ChatGPT / Claude. Neither OpenAI nor Anthropic serves Hong Kong.
+- **Quitting the previous client clears the macOS system proxy, and that is correct.** After the cutover `scutil --proxy` reports `HTTPEnable: 0` where it used to point at `127.0.0.1:7897`. B mode captures everything at layer 3 through the TUN, so nothing depends on that setting, and tools with `7897` hardcoded keep working because mihomo listens on the same mixed-port. Do not "fix" it by re-enabling the system proxy — an HTTP proxy setting on top of the TUN is redundant and can cause loops. Two consequences worth knowing: a post-deploy audit that only checks the system proxy will wrongly conclude the proxy is off, and if the previous client used a *different* port, tools that relied on the system proxy rather than their own setting will now reach mihomo's 7897 instead.
 
 ## License
 

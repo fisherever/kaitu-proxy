@@ -67,7 +67,7 @@ Critical: Kaitu must stay in `mode: proxy`. The moment it builds its own TUN it 
 
 6. **Validate the config**: `mihomo -t -d <dir> -f <dir>/config.yaml` must print `test is successful`.
 
-7. **Install the root daemon** `local.mihomo.k2b` running `start-b.sh` (`templates/start-b.sh`), `KeepAlive: true`.
+7. **Install the root daemon** `local.mihomo.k2b` running `start-b.sh` (`templates/start-b.sh`), `KeepAlive: true`. Do not do this by hand — `templates/install-macos.sh` performs the whole root flow (preflight, cutover, TUN poll, keepalive, evidence, automatic rollback on failure) and is re-runnable.
    The templates carry a `__HOME__` placeholder — launchd runs the launcher in the root domain, where `$HOME` is `/var/root`, so expand it before installing:
    `for f in templates/*; do sed "s|__HOME__|$HOME|g" "$f" > "/tmp/$(basename "$f")"; done`
    Done when: `ifconfig | grep 'inet 198.18.0.1'` returns a line.
@@ -145,6 +145,8 @@ After it: p90 2937 ms -> 945 ms, slowest 18.9 s -> 0.96 s, full load 1.7 s. Cost
 The same path measured 0.61x to 2.03x throughput within minutes, and cold page loads swung 1.1 s to 2.9 s. Interleave A/B measurements (alternate configurations round by round, compare medians) or conclusions will follow noise. Two of my own hypotheses (process-lookup cost, TUN stack choice) died under proper interleaving despite looking convincing in one-shot samples.
 
 **15. DIRECT egress can die while everything else looks healthy.** After the physical interface is re-enumerated (USB NIC replug, Wi-Fi off/on), mihomo keeps dialling DIRECT over the interface index it captured at launch. Every DIRECT connection then fails at the kernel with `connect: network is unreachable` — domestic sites return nothing, while proxied traffic (which dials `127.0.0.1:1080`, no binding) is completely unaffected. Diagnose by the asymmetry, not by the symptom: `/rules` still shows `match RuleSet/China-Site`, `tcpdump` on the NIC shows **zero SYN packets**, and `k2b-node status` reports `connected`. The fix is a daemon restart, which re-detects the interface. Do not "fix" the rule set — the routing decision was correct all along. The watchdog now probes DIRECT every 60 s and restarts mihomo when two consecutive probes fail while the proxy path still works, rate-limited to once per 15 min.
+
+**16. A rollback target is a per-device fact, not a constant.** B mode replaces whatever proxy the machine was already running, and on a machine that ran a Clash-family client, "rolling back" to Kaitu's TUN puts the operator on a network shape the machine has never run — and it *looks* like a successful rescue, which is worse than an obvious failure. Keep one implementation (`templates/rollback.sh`, selected by `PREVIOUS_PROXY` = `kaitu` / `clash` / `none`) and have the emergency path, the graceful path and the installer all source it; three hand-maintained copies drift, and the copy that matters most (the emergency one, which fires when things are already broken) is the one nobody tests. Two traps inside it: quitting a GUI app as root silently does nothing, so the quit must run as the console user; and some Clash Verge builds leave the core alive after the GUI exits, still holding the ports and its own TUN.
 
 ## Other platforms
 
