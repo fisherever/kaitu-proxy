@@ -103,6 +103,7 @@ sudo ~/.config/mihomo-tun/stop-b.sh
 | `templates/install-macos.sh` | one-shot self-checking root installer: preflight, cutover, TUN poll, keepalive, evidence, auto-rollback |
 | `templates/kaitu-proxy-keep.sh` | every 120 s, keep Kaitu in proxy mode |
 | `templates/k2b-node` | `status` / `sync` / `list` CLI |
+| `linux/` | complete Linux/systemd port (units, installer, launcher, acceptance check) — see `linux/README.md` |
 | `templates/local.mihomo.k2b.plist` | root LaunchDaemon |
 | `templates/local.mihomo.kaitu-proxy-keep.plist` | user LaunchAgent |
 

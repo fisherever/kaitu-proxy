@@ -117,8 +117,8 @@ mihomo inherits the `exec >>` fd; after a rename it keeps appending to the old i
 **6. `log-level: info` writes hundreds of MB.**
 A few lines per connection reaches 150 MB in three days. At `warning` the same traffic grows zero. Turn it back down after debugging.
 
-**7. Node switches go through the App, then `k2b-node sync`.**
-Cached cert pins go stale; hand-building a URL from the cached list fails with `tls: failed to verify certificate` or `CRYPTO_ERROR`, and there is no fallback path — the machine loses all connectivity. `sync` must run after Connect.
+**7. Node switches go through the App, then `k2b-node sync` — but pins are per-node and long-lived.**
+Measured 2026-12: the pin embedded in a live `kaitu-proxy.yaml` is byte-identical to the cached inventory's pin for the same node, and pins are per-node (45 nodes, 45 distinct pin sets), not per-account. Hand-composing a URL from the cached serverUrl plus the account userinfo is a valid recovery path, and on Linux it is the practical way to switch nodes when the UI cannot connect (see pitfall 17). What actually fails is a *dead or rotated node*: US 1741 returned pin mismatch on every mode and path while US 0343 connected in seconds from the same machine at the same minute. Do not conclude "pins expire" from a pin mismatch — first test a second known-good node's URL.
 
 **8. `dns resolve failed` is not automatically a config bug.**
 Check whether the name is CNAME-only with no A record (`hif-dliq.deepseek.com` → `huaweicloudwaf.com` is the canonical example). Query `GET /dns/query?name=X&type=A` and read Status/Answer before touching `nameserver-policy`.
@@ -147,6 +147,12 @@ The same path measured 0.61x to 2.03x throughput within minutes, and cold page l
 **15. DIRECT egress can die while everything else looks healthy.** After the physical interface is re-enumerated (USB NIC replug, Wi-Fi off/on), mihomo keeps dialling DIRECT over the interface index it captured at launch. Every DIRECT connection then fails at the kernel with `connect: network is unreachable` — domestic sites return nothing, while proxied traffic (which dials `127.0.0.1:1080`, no binding) is completely unaffected. Diagnose by the asymmetry, not by the symptom: `/rules` still shows `match RuleSet/China-Site`, `tcpdump` on the NIC shows **zero SYN packets**, and `k2b-node status` reports `connected`. The fix is a daemon restart, which re-detects the interface. Do not "fix" the rule set — the routing decision was correct all along. The watchdog now probes DIRECT every 60 s and restarts mihomo when two consecutive probes fail while the proxy path still works, rate-limited to once per 15 min.
 
 **16. A rollback target is a per-device fact, not a constant.** B mode replaces whatever proxy the machine was already running, and on a machine that ran a Clash-family client, "rolling back" to Kaitu's TUN puts the operator on a network shape the machine has never run — and it *looks* like a successful rescue, which is worse than an obvious failure. Keep one implementation (`templates/rollback.sh`, selected by `PREVIOUS_PROXY` = `kaitu` / `clash` / `none`) and have the emergency path, the graceful path and the installer all source it; three hand-maintained copies drift, and the copy that matters most (the emergency one, which fires when things are already broken) is the one nobody tests. Two traps inside it: quitting a GUI app as root silently does nothing, so the quit must run as the console user; and some Clash Verge builds leave the core alive after the GUI exits, still holding the ports and its own TUN.
+
+**17. k2's own dial loops back into itself unless it is excluded from the tunnel.**
+Without `PROCESS-NAME,k2,DIRECT` in the rules, k2's dial to its node is captured by mihomo's TUN and routed into k2's own SOCKS5 egress — a loop. Every UI node switch then fails with what looks like interference or pin errors. Discovered on Linux; the mechanism is cross-platform and the rule is in `config.yaml.example` for both.
+
+**18. `k2 status` output is Go json.Marshal — `&` is escaped as `\u0026`.**
+Reusing the routes[].via URL without unescaping corrupts every parameter after the first, and `k2 up` fails with a misleading pin-mismatch (CRYPTO_ERROR 0x12a). Python json.loads handles this natively; sed/grep extraction (as in `kaitu-proxy-keep.sh`) does not — unescape with `${URL//\\u0026/&}` in bash. This bug was latent in the macOS template too.
 
 ## Other platforms
 

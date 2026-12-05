@@ -1,0 +1,10 @@
+[Unit]
+Description=Keep Kaitu in proxy mode (B architecture), every 120s
+
+[Timer]
+OnBootSec=90
+OnUnitActiveSec=120
+AccuracySec=10
+
+[Install]
+WantedBy=timers.target

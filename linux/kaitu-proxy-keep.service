@@ -1,0 +1,8 @@
+[Unit]
+Description=Keep Kaitu in proxy mode (B architecture)
+After=kaitu.service
+
+[Service]
+Type=oneshot
+ExecStart=/home/fisherpeter/.config/mihomo-tun/kaitu-proxy-keep.sh
+User=root
