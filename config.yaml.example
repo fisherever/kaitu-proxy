@@ -93,6 +93,11 @@ rules:
   - PROCESS-NAME,ChatGPT,PROXY
   - PROCESS-NAME,Codex (Service),PROXY
   - PROCESS-NAME,codex,PROXY
+  # --- Kaitu's own dial must never enter the tunnel ---
+  # k2 dials its node through plain UDP/TCP; without this rule mihomo captures that dial in the
+  # TUN and routes it back into k2's own SOCKS5 listener — a loop. Node switching then fails
+  # every time, in a way that looks like a node or pin problem but is not.
+  - PROCESS-NAME,k2,DIRECT
   # --- Process level: Tailscale forced direct ---
   - PROCESS-NAME,Tailscale,DIRECT
   - PROCESS-NAME,IPNExtension,DIRECT

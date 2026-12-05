@@ -1,0 +1,29 @@
+[Unit]
+Description=mihomo B-architecture daemon (mihomo TUN + Kaitu SOCKS5 egress)
+Documentation=https://github.com/fisherever/kaitu-proxy
+After=network-online.target kaitu.service
+Wants=network-online.target
+# hard dependency: without the Kaitu SOCKS5 egress there is no upstream
+Requires=kaitu.service
+
+[Service]
+Type=simple
+ExecStart=/home/fisherpeter/.config/mihomo-tun/start-b.sh
+Restart=always
+RestartSec=5
+User=root
+
+# TUN + route/DNS manipulation need these; start-b.sh also shells out to ip/sysctl/resolvectl
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_SYS_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_SYS_ADMIN CAP_DAC_OVERRIDE CAP_SYS_PTRACE CAP_SETUID CAP_SETGID CAP_KILL CAP_CHOWN CAP_FOWNER
+NoNewPrivileges=no
+
+# mihomo writes fake-ip/store caches and boot.log inside the config dir
+ReadWritePaths=/home/fisherpeter/.config/mihomo-tun /etc/kaitu
+
+# the watchdog and mihomo are children of the launcher; control-group kill takes them together
+KillMode=control-group
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
