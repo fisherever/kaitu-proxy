@@ -151,8 +151,15 @@ The same path measured 0.61x to 2.03x throughput within minutes, and cold page l
 **17. k2's own dial loops back into itself unless it is excluded from the tunnel.**
 Without `PROCESS-NAME,k2,DIRECT` in the rules, k2's dial to its node is captured by mihomo's TUN and routed into k2's own SOCKS5 egress — a loop. Every UI node switch then fails with what looks like interference or pin errors. Discovered on Linux; the mechanism is cross-platform and the rule is in `config.yaml.example` for both.
 
-**18. `k2 status` output is Go json.Marshal — `&` is escaped as `\u0026`.**
-Reusing the routes[].via URL without unescaping corrupts every parameter after the first, and `k2 up` fails with a misleading pin-mismatch (CRYPTO_ERROR 0x12a). Python json.loads handles this natively; sed/grep extraction (as in `kaitu-proxy-keep.sh`) does not — unescape with `${URL//\\u0026/&}` in bash. This bug was latent in the macOS template too.
+**18. Never extract the node URL from `k2 status` with text tools — and rules hot-reload, only process-layer changes need a restart.**
+
+*Text extraction fails two different ways, both silently:*
+- `k2 status` is pretty-printed JSON and the `via` URL contains commas (the account JWT is base64), so `tr ',' '\n'` splits the URL mid-string and the following match returns **empty**. A keepalive written that way never rewrites tun→proxy at all, on any machine whose URL carries a comma — measured: 0 chars via the `tr`/`sed` pipeline versus 553 via a plain parse of the same output.
+- Go's `json.Marshal` escapes `&` as the literal six characters `\u0026`. Text extraction keeps that verbatim, so the rewritten yaml merges `ech`/`pin`/`ip` into one broken parameter and `k2 up` fails with a misleading pin mismatch (CRYPTO_ERROR 0x12a). Unescaping afterwards (`${URL//\\u0026/&}`) fixes *this* symptom but not the comma split above, which is why both keepalives now parse the JSON instead (`python3 -c` reading `config.routes[].via`).
+
+The failure is invisible either way: the script exits 0 having done nothing. `k2b-node` was always immune because it `json.loads`.
+
+*Hot reload is enough for rules.* `PUT /configs?force=true` (204) applies a rule-list edit immediately with zero packet loss — measured live: the new rule took effect at its index, domestic and proxied probes stayed green, SOCKS5 egress unchanged. Restarting mihomo for a rule change is unnecessary and carries its own risk (pitfall 15). Restart only for process-layer changes: the binary, interface detection, or `start-b.sh` itself.
 
 ## Other platforms
 
