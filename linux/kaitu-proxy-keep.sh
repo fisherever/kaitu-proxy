@@ -19,10 +19,30 @@ M=$(printf '%s' "$S" | sed -n 's/.*"mode"[[:space:]]*:[[:space:]]*"\([a-z]*\)".*
 
 [ "$ST" = "connected" ] && [ "$M" = "proxy" ] && exit 0
 
+# k2 is mid-recovery: do NOT touch it. Forcing k2 up here would reset a tunnel that is already
+# recovering on its own, manufacturing the egress churn this script exists to prevent.
+case "$ST" in
+  connecting|reconnecting) exit 0 ;;
+esac
+
 # Alive but in tun mode: take the current node URL and rewrite it as proxy mode
 if [ "$ST" = "connected" ]; then
-  URL=$(printf '%s' "$S" | tr ',' '\n' | grep -o 'k2v5://[^"]*' | head -1)
-    URL=${URL//\\u0026/&}
+  # Parse the JSON; do not text-process it. `tr ',' '\n'` splits the URL at commas inside the
+  # account JWT, so the match returns empty and the rewrite never fires — and Go escapes & as
+  # the literal \u0026, which text extraction keeps verbatim and corrupts the yaml.
+  PY=$(command -v python3 || echo /usr/bin/python3)
+  URL=$(printf '%s' "$S" | "$PY" -c '
+import sys, json
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+for r in (d.get("config", {}).get("routes") or []):
+    v = str(r.get("via") or "")
+    if v.startswith("k2v5://"):
+        print(v)
+        break
+' 2>/dev/null)
   if [ -n "$URL" ]; then
     umask 077
     cat > "$Y" <<EOF
@@ -44,8 +64,10 @@ routes:
 EOF
     chmod 600 "$Y"
     $K up "$Y" >/dev/null 2>&1
-    exit 0
   fi
+  # Connected either way: never fall through to the offline branch, which would overwrite a
+  # fresh App pick with the stale saved yaml.
+  exit 0
 fi
 
 # Offline: fall back to the saved credentials
