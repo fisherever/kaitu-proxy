@@ -20,9 +20,37 @@ M=$(printf '%s' "$S" | sed -n 's/.*"mode"[[:space:]]*:[[:space:]]*"\([a-z]*\)".*
 
 [ "$ST" = "connected" ] && [ "$M" = "proxy" ] && exit 0
 
+# k2 is mid-recovery (network blip or server re-race): do NOT touch it.
+# Falling through to `k2 up` here would force-reset a tunnel that is already
+# recovering on its own, manufacturing exactly the egress churn this script
+# is meant to prevent.
+case "$ST" in
+  connecting|reconnecting) exit 0 ;;
+esac
+
 # Alive but in tun mode: take the current node URL and rewrite it as proxy mode
 if [ "$ST" = "connected" ]; then
-  URL=$(printf '%s' "$S" | tr ',' '\n' | sed -n 's/.*"via"[[:space:]]*:[[:space:]]*"\(k2v5:\/\/[^"]*\)".*/\1/p' | head -1)
+  # Extract the URL by parsing the JSON, not by text-processing it. Two traps make text
+  # extraction wrong here:
+  #   1. k2 status is pretty-printed JSON, and the via URL can contain commas (the account
+  #      JWT is base64 and may), so `tr ',' '\n'` splits the URL in half and the match fails
+  #      silently -> empty URL -> the rewrite never happens.
+  #   2. Go's json.Marshal escapes & as the literal six characters \u0026, which text
+  #      extraction keeps verbatim; the rewritten yaml then merges its query parameters into
+  #      one broken parameter and `k2 up` fails with a pin mismatch.
+  # python3 is already a hard dependency of k2b-node, so this adds nothing.
+  URL=$(printf '%s' "$S" | /usr/bin/python3 -c '
+import sys, json
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+for r in (d.get("config", {}).get("routes") or []):
+    v = str(r.get("via") or "")
+    if v.startswith("k2v5://"):
+        print(v)
+        break
+' 2>/dev/null)
   if [ -n "$URL" ]; then
     umask 077
     cat > "$Y" <<EOF
@@ -44,8 +72,11 @@ routes:
 EOF
     chmod 600 "$Y"
     $K up "$Y" >/dev/null 2>&1
-    exit 0
   fi
+  # URL empty or not: either way we have a live connection and must NOT fall
+  # through to the offline branch below — doing so would overwrite the user's
+  # fresh App pick with the stale saved yaml.
+  exit 0
 fi
 
 # Offline: fall back to the saved credentials
