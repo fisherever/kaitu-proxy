@@ -93,6 +93,21 @@ rollback() {
 
 # Link rebuild, medium-agnostic: find the interface carrying the default route and bounce it.
 # Never touch an interface that is not carrying the default route.
+tun_iface() {
+  ip -4 -o addr show 2>/dev/null | awk '/198\.18\.0\.1\//{print $2; exit}'
+}
+
+coverage_ok() {
+  local t ip i
+  t=$(tun_iface)
+  [ -n "$t" ] || return 1
+  for ip in 1.1.1.1 8.8.8.8 200.0.0.1; do
+    i=$(ip route get "$ip" 2>/dev/null | awk '{for(k=1;k<=NF;k++) if($k=="dev"){print $(k+1); exit}}')
+    [ "$i" = "$t" ] || return 1
+  done
+  return 0
+}
+
 default_nic() {
   ip -o -4 route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}'
 }
@@ -143,6 +158,21 @@ apply_dns || echo "warning: DNS not ready, the watchdog keeps retrying"
   while kill -0 $MP 2>/dev/null; do
     sleep 60
     rotate_log
+    # Tunnel coverage. Judge by routing decision (ip route get) across both IPv4 halves.
+    if ! coverage_ok; then
+      now=$(date +%s)
+      last_route=$(cat "$D/.last-route-fix" 2>/dev/null || echo 0)
+      if [ $((now - last_route)) -gt 300 ]; then
+        echo "$now" > "$D/.last-route-fix"
+        echo "$(date '+%F %T') watchdog: tunnel coverage incomplete, restarting mihomo"
+        for ip in 1.1.1.1 8.8.8.8 200.0.0.1; do
+          echo "    $ip -> $(ip route get "$ip" 2>/dev/null | awk '{for(k=1;k<=NF;k++) if($k=="dev"){print $(k+1); exit}}')"
+        done
+        kill $MP 2>/dev/null
+        exit 0
+      fi
+      echo "$(date '+%F %T') watchdog: coverage incomplete but a restart was already tried within 5 min"
+    fi
     # DIRECT egress health. A stale interface binding makes every DIRECT dial fail with
     # ENETUNREACH while the proxied path stays healthy: domestic sites go dark and everything
     # else looks fine. Two consecutive failures plus a working proxy path means restart.

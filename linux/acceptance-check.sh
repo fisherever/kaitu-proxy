@@ -45,6 +45,16 @@ else bad "mihomo binary not found on PATH or ~/.local/bin"; fi
 ST=$(sudo -n "$K" status 2>/dev/null || "$K" status 2>/dev/null)
 case "$ST" in *'"state":"connected"'*|*'"state": "connected"'*) ok "Kaitu connected";; *) bad "Kaitu not connected (connect a node in the web UI first)";; esac
 case "$ST" in *'"mode":"proxy"'*|*'"mode": "proxy"'*) ok "Kaitu in proxy mode";; *) bad "Kaitu not in proxy mode (run: k2b-node sync)";; esac
+K2_PID=$(systemctl show -p MainPID --value kaitu.service 2>/dev/null || true)
+if [ -n "$K2_PID" ] && [ "$K2_PID" -gt 0 ] 2>/dev/null; then
+  K2_UID=$(ps -o uid= -p "$K2_PID" 2>/dev/null | tr -d ' ')
+  CAP_EFF=$(awk '/^CapEff:/{print $2}' "/proc/$K2_PID/status" 2>/dev/null || echo "?")
+  if [ "$K2_UID" != "0" ] && [ "$CAP_EFF" = "0000000000000000" ]; then
+    ok "k2 daemon isolated non-root (uid=$K2_UID, CapEff=$CAP_EFF)"
+  else
+    warn "k2 daemon running as uid=${K2_UID:-?} CapEff=${CAP_EFF} (recommend: linux/kaitu-nonroot.conf)"
+  fi
+fi
 curl -s -m 6 -x socks5h://127.0.0.1:1080 https://api.ipify.org >/dev/null 2>&1 && ok "SOCKS5 egress 127.0.0.1:1080 open" || bad "SOCKS5 egress 1080 closed"
 
 echo "== 3. tunnel and controller =="
