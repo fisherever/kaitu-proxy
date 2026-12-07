@@ -123,19 +123,29 @@ if [ "${MODE}" = "switch" ]; then
   plutil -lint "${AGENT_PLIST}" >/dev/null || fail "invalid plist ${AGENT_PLIST}"
 
   echo "[1/5] Disabling and stopping root system/kaitu and system/kaitu-watchdog..."
+  # Disconnect cleanly first (proxy mode owns no TUN or routes) and record root k2 PIDs before bootout.
+  if [ -x "${K2_APP}" ]; then
+    sudo -u "${USER_NAME}" "${K2_APP}" down >/dev/null 2>&1 || true
+  fi
+  OLD_ROOT_PIDS=$(pgrep -u 0 -f '/Applications/Kaitu\.app/Contents/MacOS/k2 run' 2>/dev/null || true)
   launchctl disable system/kaitu-watchdog 2>/dev/null || true
   launchctl disable system/kaitu 2>/dev/null || true
   launchctl bootout system/kaitu-watchdog 2>/dev/null || true
   launchctl bootout system/kaitu 2>/dev/null || true
 
-  # launchd gives a SIGTERMed job a 5 s cleanup window, and k2 tears down QUIC transports before it
-  # exits — measured on the Air: SIGTERM at 16:14:32.7, the old daemon still holding :1777 past
-  # 16:14:43. `lsof -sTCP:LISTEN` and pgrep both reported it gone while the port was still bound,
-  # so a real bind probe is the only trustworthy test.
+  # Two traps blocked earlier Air cutovers (#10):
+  #   1) Root k2 logs "engine: stop" in ~1ms on SIGTERM, then hangs 11-35s holding :1777 while
+  #      draining k2app's ESTABLISHED control connection.
+  #   2) Once closed, k2app's connection leaves :1777 in TIME_WAIT for 2*MSL (30s on macOS).
+  #      Go's net.Listen sets SO_REUSEADDR and binds immediately over TIME_WAIT, whereas a bare
+  #      socket.bind() without SO_REUSEADDR falsely reports BUSY for the entire 30s TIME_WAIT.
+  # Fix: probe with SO_REUSEADDR (still returns BUSY while any listener is alive, FREE over
+  # TIME_WAIT), wait 5s gracefully, then SIGKILL any surviving root-only k2 process.
   port_free() {
     /usr/bin/python3 -c '
 import socket,sys
 s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 try:
     s.bind(("127.0.0.1", int(sys.argv[1])))
     s.close()
@@ -144,15 +154,34 @@ except OSError:
     sys.exit(1)
 ' "$1" 2>/dev/null
   }
+  root_k2_alive() {
+    pgrep -u 0 -f '/Applications/Kaitu\.app/Contents/MacOS/k2 run' >/dev/null 2>&1
+  }
   released=0
-  for _ in $(seq 1 60); do
-    if port_free 1777 && port_free 1080; then
+  for _ in $(seq 1 10); do
+    if ! root_k2_alive && port_free 1777 && port_free 1080; then
       released=1
       break
     fi
     sleep 0.5
   done
-  [ "${released}" = "1" ] || fail "old k2 still holds :1777 or :1080 after 30s (bind probe failed)"
+  if [ "${released}" != "1" ]; then
+    echo "    old root k2 still alive or holding :1777/:1080 after 5s; escalating to SIGKILL..."
+    launchctl kill SIGKILL system/kaitu 2>/dev/null || true
+    if [ -n "${OLD_ROOT_PIDS}" ]; then
+      # shellcheck disable=SC2086
+      kill -9 ${OLD_ROOT_PIDS} 2>/dev/null || true
+    fi
+    pkill -9 -u 0 -f '/Applications/Kaitu\.app/Contents/MacOS/k2 run' 2>/dev/null || true
+    for _ in $(seq 1 20); do
+      if ! root_k2_alive && port_free 1777 && port_free 1080; then
+        released=1
+        break
+      fi
+      sleep 0.5
+    done
+  fi
+  [ "${released}" = "1" ] || fail "old k2 still holds :1777 or :1080 after SIGKILL (bind probe failed)"
 
   echo "[2/5] Bootstrapping non-root LaunchAgent (${AGENT_LABEL}, uid=${USER_UID})..."
   launchctl bootout "gui/${USER_UID}/${AGENT_LABEL}" 2>/dev/null || true

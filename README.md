@@ -121,12 +121,10 @@ sudo bash templates/switch-k2-nonroot.sh
 bash templates/switch-k2-nonroot.sh --check
 ```
 
-> **Known blocker, not yet resolved — read before running.** On the Air this migration fails at step 1
-> and rolls back cleanly every time. `k2` logs `daemon shutting down` and then keeps running for
-> 30–35 s while still holding `:1777`, so the replacement daemon cannot bind. Four attempts, all
-> rolled back; the machine stays on root `kaitu` and keeps working. See issue #10 for the timeline,
-> the daemon log evidence, and the recommended fix (SIGKILL escalation after a grace period).
-> Do not run this on a machine you are not prepared to see roll back.
+> **Note (#10 fixed):** `switch-k2-nonroot.sh` calls `k2 down` before `bootout`, probes `:1777`/`:1080`
+> with `SO_REUSEADDR` (avoiding the 30 s `2*MSL` `TIME_WAIT` false-busy trap from `k2app`'s control
+> socket), and escalates to `SIGKILL` on any root `k2 run` still alive after 5 s. Auto-rollback to
+> root `system/kaitu` remains active on any gate failure.
 
 Only a few values need changing per device: the `D` / `K` / `MH` paths inside the scripts and the
 plist `Label`s. The link rebuild no longer needs a NIC name — it detects the default-route
