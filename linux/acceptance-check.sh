@@ -157,9 +157,21 @@ sys.exit(1 if bad else 0)
 PY
 [ $? -eq 0 ] || FAIL=$((FAIL+1))
 
-echo "== 9. IPv6 closed =="
+echo "== 9. IPv6 and tunnel coverage =="
 V6=$(ip -o -6 addr show scope global 2>/dev/null | grep -vc 'fd7a\|fdb8\|fdfe' || true)
 [ "${V6:-0}" -eq 0 ] && ok "no global IPv6 address" || bad "$V6 global IPv6 address(es) present - traffic can bypass the TUN"
+TUN=$(ip -4 -o addr show 2>/dev/null | awk '/198\.18\.0\.1\//{print $2; exit}')
+if [ -z "$TUN" ]; then
+  bad "cannot identify the TUN interface (198.18.0.1)"
+else
+  MISS=""
+  for ip in 1.1.1.1 8.8.8.8 64.0.0.1 128.0.0.1 200.0.0.1 223.5.5.5; do
+    i=$(ip route get "$ip" 2>/dev/null | awk '{for(k=1;k<=NF;k++) if($k=="dev"){print $(k+1); exit}}')
+    [ "$i" = "$TUN" ] || MISS="$MISS $ip(${i:-none})"
+  done
+  [ -z "$MISS" ] && ok "tunnel covers all IPv4 (6 probes -> $TUN)" \
+                 || bad "tunnel coverage broken, bypassing $TUN:$MISS"
+fi
 python3 - <<'PY'
 import socket
 leak=False

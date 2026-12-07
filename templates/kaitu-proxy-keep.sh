@@ -11,7 +11,7 @@
 H=__HOME__
 pgrep -f "$H/.local/bin/mihomo" >/dev/null 2>&1 || exit 0
 
-K=/Applications/Kaitu.app/Contents/MacOS/k2
+K=$([ -x "$H/.local/bin/k2" ] && echo "$H/.local/bin/k2" || echo /Applications/Kaitu.app/Contents/MacOS/k2)
 Y=$H/.config/mihomo-tun/kaitu-proxy.yaml
 
 S=$($K status 2>/dev/null)

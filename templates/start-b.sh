@@ -18,7 +18,7 @@
 # where $HOME is /var/root.
 H=__HOME__
 D=$H/.config/mihomo-tun
-K=/Applications/Kaitu.app/Contents/MacOS/k2
+K=$([ -x "$H/.local/bin/k2" ] && echo "$H/.local/bin/k2" || echo /Applications/Kaitu.app/Contents/MacOS/k2)
 MH=$H/.local/bin/mihomo
 
 # Shared rollback target. See rollback.sh — PREVIOUS_PROXY selects kaitu / clash / none.

@@ -21,7 +21,8 @@ import sys
 import time
 import urllib.parse
 
-K = "/Applications/Kaitu.app/Contents/MacOS/k2"
+_LOCAL_K = os.path.expanduser("~/.local/bin/k2")
+K = _LOCAL_K if os.access(_LOCAL_K, os.X_OK) else "/Applications/Kaitu.app/Contents/MacOS/k2"
 YAML_PATH = os.path.expanduser("~/.config/mihomo-tun/kaitu-proxy.yaml")
 CACHE_KEY = "kaitu_cache:api:tunnels"
 

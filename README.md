@@ -106,6 +106,20 @@ sudo ~/.config/mihomo-tun/stop-b.sh
 | `linux/` | complete Linux/systemd port (units, installer, launcher, acceptance check) — see `linux/README.md` |
 | `templates/local.mihomo.k2b.plist` | root LaunchDaemon |
 | `templates/local.mihomo.kaitu-proxy-keep.plist` | user LaunchAgent |
+| `templates/k2-user-launch.sh` | non-root `k2` LaunchAgent wrapper (`k2 run` + auto `k2 up`) |
+| `templates/local.mihomo.k2-user.plist` | non-root `k2` user LaunchAgent |
+| `templates/switch-k2-nonroot.sh` | one-shot macOS migration from root `kaitu.plist` to non-root `k2` (5-gate verified, auto-rollback) |
+| `templates/rollback-k2-root.sh` | one-shot rollback from non-root `k2` back to root `kaitu.plist` |
+
+### Non-root `k2` isolation on macOS (recommended, fixes #9)
+
+Running `k2` as root under `/Library/LaunchDaemons/kaitu.plist` lets app upgrades or GUI clicks reset `mode: tun` and strip mihomo's `0.0.0.0/1` routes. On any existing macOS B-mode machine, migrate `k2` to a standalone non-root user LaunchAgent (`~/.local/bin/k2`) in one command (preserves the current node and rolls back automatically if any of the 5 gates fails):
+
+```bash
+git pull
+sudo bash templates/switch-k2-nonroot.sh
+bash templates/switch-k2-nonroot.sh --check
+```
 
 Only a few values need changing per device: the `D` / `K` / `MH` paths inside the scripts and the
 plist `Label`s. The link rebuild no longer needs a NIC name — it detects the default-route

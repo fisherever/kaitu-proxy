@@ -41,12 +41,21 @@ if command -v mihomo >/dev/null 2>&1; then ok "mihomo: $(mihomo -v 2>&1 | head -
 elif [ -x "$HOME/.local/bin/mihomo" ]; then ok "mihomo: $("$HOME/.local/bin/mihomo" -v 2>&1 | head -1)"
 else bad "mihomo binary not found on PATH or ~/.local/bin"; fi
 
-K=/Applications/Kaitu.app/Contents/MacOS/k2
+K=$([ -x "$HOME/.local/bin/k2" ] && echo "$HOME/.local/bin/k2" || echo /Applications/Kaitu.app/Contents/MacOS/k2)
 if [ -x "$K" ]; then
   ST=$("$K" status 2>/dev/null)
   case "$ST" in *'"state":"connected"'*|*'"state": "connected"'*) ok "Kaitu connected";; *) bad "Kaitu not connected (connect a node in the App first)";; esac
   case "$ST" in *'"mode":"proxy"'*|*'"mode": "proxy"'*) ok "Kaitu in proxy mode";; *) bad "Kaitu not in proxy mode (run: k2b-node sync)";; esac
 else bad "Kaitu CLI not found at $K"; fi
+K2_PID=$(lsof -nP -tiTCP:1777 -sTCP:LISTEN 2>/dev/null | head -n 1)
+if [ -n "$K2_PID" ]; then
+  K2_UID=$(ps -o uid= -p "$K2_PID" 2>/dev/null | tr -d ' ')
+  if [ "$K2_UID" != "0" ] && ! lsof -p "$K2_PID" 2>/dev/null | grep -q '/dev/utun'; then
+    ok "k2 daemon isolated non-root (uid=$K2_UID, 0 utun handles)"
+  else
+    warn "k2 daemon running as uid=${K2_UID:-?} (recommend: sudo bash templates/switch-k2-nonroot.sh)"
+  fi
+fi
 nc -z 127.0.0.1 1080 >/dev/null 2>&1 && ok "SOCKS5 egress 127.0.0.1:1080 open" || bad "SOCKS5 egress 1080 closed"
 
 echo "== 3. tunnel and controller =="
