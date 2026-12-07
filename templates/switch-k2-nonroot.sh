@@ -82,12 +82,13 @@ if [ "${MODE}" = "switch" ]; then
   [ -f "${YAML}" ] || fail "missing ${YAML} (connect Kaitu and run k2b-node sync first)"
   [ -x "${K2_APP}" ] || [ -x "${K2_BIN}" ] || fail "missing k2 binary at ${K2_APP} or ${K2_BIN}"
 
-  echo "[0/5] Staging standalone binary, wrapper, LaunchAgent, and rollback script for ${USER_NAME}..."
+  echo "[0/5] Staging k2 symlink, wrapper, LaunchAgent, and rollback script for ${USER_NAME}..."
   mkdir -p "${USER_HOME}/.local/bin" "${USER_HOME}/Library/LaunchAgents" "${CFG_DIR}"
   if [ -x "${K2_APP}" ]; then
-    cp "${K2_APP}" "${K2_BIN}"
-    chown "${USER_NAME}" "${K2_BIN}"
-    chmod 755 "${K2_BIN}"
+    # Symlink (D9): avoids binary staleness after Kaitu app upgrades; k2-user-launch.sh handles
+    # dangling-link backoff if the bundle is temporarily missing during an upgrade or uninstall.
+    ln -sfn "${K2_APP}" "${K2_BIN}"
+    chown -h "${USER_NAME}" "${K2_BIN}"
   fi
   if [ -f "${SRC_DIR}/k2-user-launch.sh" ]; then
     sed "s|__HOME__|${USER_HOME}|g" "${SRC_DIR}/k2-user-launch.sh" > "${WRAPPER}"

@@ -15,6 +15,7 @@ export LANG=C
 
 H="__HOME__"
 K2_BIN="${H}/.local/bin/k2"
+K2_APP="/Applications/Kaitu.app/Contents/MacOS/k2"
 YAML="${H}/.config/mihomo-tun/kaitu-proxy.yaml"
 
 if [ ! -f "${YAML}" ]; then
@@ -27,18 +28,44 @@ PORT=$(awk '/^listen:/{sub(/.*:/,"");print;exit}' "${YAML}" 2>/dev/null)
 [ -n "${PORT}" ] || PORT=1777
 
 K2_PID=""
+SLEEP_PID=""
 cleanup() {
+  [ -n "${SLEEP_PID}" ] && kill -TERM "${SLEEP_PID}" 2>/dev/null
   [ -n "${K2_PID}" ] && kill -TERM "${K2_PID}" 2>/dev/null
   [ -n "${K2_PID}" ] && wait "${K2_PID}" 2>/dev/null
   exit 0
 }
 trap cleanup TERM INT
 
+resolve_k2_bin() {
+  if [ -x "${K2_BIN}" ]; then
+    printf '%s' "${K2_BIN}"
+  elif [ -x "${K2_APP}" ]; then
+    printf '%s' "${K2_APP}"
+  fi
+}
+
+# D9 mitigation: if ~/.local/bin/k2 is a dangling symlink (e.g. during an app upgrade or removal),
+# fall back to Kaitu.app; if neither is executable, stay resident and re-check every 60s instead
+# of exiting into launchd's 2s ThrottleInterval respawn loop (~3.8 MB/day log storm).
+ACTIVE_BIN="$(resolve_k2_bin)"
+while [ -z "${ACTIVE_BIN}" ]; do
+  echo "k2-user-launch: no executable k2 at ${K2_BIN} or ${K2_APP}; retrying in 60s" >&2
+  sleep 60 &
+  SLEEP_PID=$!
+  wait "${SLEEP_PID}" 2>/dev/null || true
+  SLEEP_PID=""
+  ACTIVE_BIN="$(resolve_k2_bin)"
+done
+
+K2_VER=$("${ACTIVE_BIN}" version 2>/dev/null | head -n 1 || echo "unknown")
+echo "k2-user-launch: starting ${K2_VER} via ${ACTIVE_BIN}" >&2
+
 ready=0
 attempt=0
 while [ "${attempt}" -lt 6 ]; do
   attempt=$((attempt + 1))
-  "${K2_BIN}" run -c "${YAML}" &
+  "${ACTIVE_BIN}" run -c "${YAML}" &
   K2_PID=$!
   for _ in 1 2 3 4 5 6; do
     sleep 0.5
@@ -61,5 +88,5 @@ if [ "${ready}" != "1" ]; then
   exit 1
 fi
 
-"${K2_BIN}" up "${YAML}" >/dev/null 2>&1 || echo "k2-user-launch: k2 up returned non-zero; the keepalive will retry" >&2
+"${ACTIVE_BIN}" up "${YAML}" >/dev/null 2>&1 || echo "k2-user-launch: k2 up returned non-zero; the keepalive will retry" >&2
 wait "${K2_PID}"

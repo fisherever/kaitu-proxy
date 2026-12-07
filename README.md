@@ -121,16 +121,18 @@ sudo bash templates/switch-k2-nonroot.sh
 bash templates/switch-k2-nonroot.sh --check
 ```
 
-> **Trade-off after migrating:** the non-root `k2` runs as a user LaunchAgent, so it starts at
-> **login**, not at boot. With FileVault on (or auto-login off) the machine sits at the unlock
-> screen with the TUN up and no upstream: domestic traffic works, proxied traffic fails until
-> someone logs in. If the machine must proxy unattended, keep `k2` root and rely on the #9
-> watchdog instead.
+> **Trade-off after migrating:** the default non-root `k2` runs as a user LaunchAgent, so it starts
+> at **login**, not at boot. Under FileVault, pre-boot unlock already logs into the desktop session;
+> on an unencrypted headless machine that must proxy before login, either run the plist as a
+> `/Library/LaunchDaemons/` job with `<key>UserName</key>` (boot-time startup while still non-root)
+> or keep `k2` root and rely on the #9 watchdog.
 >
-> **Note (#10 fixed):** `switch-k2-nonroot.sh` calls `k2 down` before `bootout`, probes `:1777`/`:1080`
-> with `SO_REUSEADDR` (avoiding the 30 s `2*MSL` `TIME_WAIT` false-busy trap from `k2app`'s control
-> socket), and escalates to `SIGKILL` on any root `k2 run` still alive after 5 s. Auto-rollback to
-> root `system/kaitu` remains active on any gate failure.
+> **Note (#9/#10):** `~/.local/bin/k2` is symlinked to `Kaitu.app/Contents/MacOS/k2` so app upgrades
+> do not leave the non-root daemon on a stale copy (`k2-user-launch.sh` logs `k2 version` at startup
+> and backs off every 60 s in-process if the binary is temporarily absent). `switch-k2-nonroot.sh`
+> calls `k2 down` before `bootout`, probes `:1777`/`:1080` with `SO_REUSEADDR` (avoiding the 30 s
+> `2*MSL` `TIME_WAIT` false-busy trap), and escalates to `SIGKILL` on any root `k2 run` still alive
+> after 5 s. Auto-rollback to root `system/kaitu` remains active on any gate failure.
 
 Only a few values need changing per device: the `D` / `K` / `MH` paths inside the scripts and the
 plist `Label`s. The link rebuild no longer needs a NIC name — it detects the default-route
