@@ -173,6 +173,18 @@ Both must be present and point at the TUN. The fix is a mihomo restart, which re
 
 **A Kaitu app upgrade resets it to tun mode.** Every upgrade drops the proxy-mode config, kills the 1080 listener, and brings up Kaitu's own TUN, so the machine is on a different network shape until the keepalive fires (up to `StartInterval`, 120 s by default). Expect one short outage after any Kaitu update and verify `mode: proxy` afterwards; do not mistake it for a broken deployment.
 
+**20. A non-root `k2` only runs inside a logged-in GUI session — and a stuck `k2` must be SIGKILLed, not waited out.**
+
+Two consequences of moving `k2` out of the root domain, both learned the hard way on the Air:
+
+*Login dependency.* `local.mihomo.k2-user` lives in `~/Library/LaunchAgents`, so it starts at **login**, not at boot. With FileVault on (or auto-login off) the machine sits at the unlock screen with mihomo's TUN up and no upstream: domestic traffic works, everything proxied fails until someone logs in. That is a real regression versus a root LaunchDaemon, which started before login. If the machine must proxy unattended (a headless mini), either enable auto-login — impossible under FileVault — or keep `k2` root and rely on the #9 watchdog instead.
+
+*Shutdown does not end the process.* On SIGTERM the daemon logs `engine: stop` in ~1 ms and then keeps running for **11–35 s** draining the control connection that `k2app` holds to `:1777`. During that window the port is still bound, so a replacement daemon dies on `bind: address already in use` — and `lsof -sTCP:LISTEN` plus `pgrep` both report the old process as gone, which makes it look like a port problem rather than a shutdown problem. The daemon's own log is the only place this is visible: `~/Library/Logs/kaitu/k2.log` (user) or `/var/log/kaitu/k2.log` (root). It never writes to stdout, so an empty wrapper log proves nothing.
+
+*The probe needs `SO_REUSEADDR`.* Once the socket finally closes, macOS holds `127.0.0.1:1777` in `TIME_WAIT` for 2×MSL (30 s, `net.inet.tcp.msl=15000`). A bare `socket.bind()` probe reports `EADDRINUSE` for that whole window even though Go's `net.Listen` — which sets `SO_REUSEADDR` — would bind instantly. Probing without it manufactures a 30 s false failure. With it, the probe still returns BUSY while a real listener exists, which is the property that matters.
+
+Put together: call `k2 down`, `bootout`, wait ~5 s for a `SO_REUSEADDR` bind probe on `:1777` and `:1080`, then **SIGKILL** any surviving root `k2 run` and proceed. Waiting politely does not work.
+
 ## Other platforms
 
 The shape is unchanged; only the plumbing differs.

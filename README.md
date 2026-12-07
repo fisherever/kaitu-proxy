@@ -121,6 +121,12 @@ sudo bash templates/switch-k2-nonroot.sh
 bash templates/switch-k2-nonroot.sh --check
 ```
 
+> **Trade-off after migrating:** the non-root `k2` runs as a user LaunchAgent, so it starts at
+> **login**, not at boot. With FileVault on (or auto-login off) the machine sits at the unlock
+> screen with the TUN up and no upstream: domestic traffic works, proxied traffic fails until
+> someone logs in. If the machine must proxy unattended, keep `k2` root and rely on the #9
+> watchdog instead.
+>
 > **Note (#10 fixed):** `switch-k2-nonroot.sh` calls `k2 down` before `bootout`, probes `:1777`/`:1080`
 > with `SO_REUSEADDR` (avoiding the 30 s `2*MSL` `TIME_WAIT` false-busy trap from `k2app`'s control
 > socket), and escalates to `SIGKILL` on any root `k2 run` still alive after 5 s. Auto-rollback to
