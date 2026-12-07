@@ -181,6 +181,23 @@ apply_dns || echo "warning: DNS not ready, the watchdog keeps retrying"
   while kill -0 $MP 2>/dev/null; do
     sleep 60
     rotate_log
+    # Tunnel coverage. mihomo installs 0.0.0.0/1 and 128.0.0.0/1 as a split default. Anything that
+    # removes one of them — notably Kaitu switching tun->proxy while mihomo runs, whose teardown
+    # takes the identical routes with it — silently halves the tunnel: the missing half goes
+    # direct and DNS answers come back as real IPs. Both halves must exist.
+    if ! netstat -rn -f inet 2>/dev/null | grep -qE "^0\.0\.0\.0/1|^0/1" || \
+       ! netstat -rn -f inet 2>/dev/null | grep -qE "^128\.0\.0\.0/1|^128\.0/1"; then
+      now=$(date +%s)
+      last_route=$(cat "$D/.last-route-fix" 2>/dev/null || echo 0)
+      if [ $((now - last_route)) -gt 300 ]; then
+        echo "$now" > "$D/.last-route-fix"
+        echo "$(date '+%F %T') watchdog: tunnel half-space route missing, restarting mihomo"
+        netstat -rn -f inet 2>/dev/null | grep -E "^0\.0\.0\.0/1|^0/1|^128\.0\.0\.0/1|^128\.0/1" | sed 's/^/    /'
+        kill $MP 2>/dev/null
+        exit 0
+      fi
+      echo "$(date '+%F %T') watchdog: route missing but a restart was already tried within 5 min"
+    fi
     # DIRECT egress health. A stale interface binding (USB NIC re-enumerated, Wi-Fi toggled off)
     # makes every DIRECT dial fail with ENETUNREACH while the proxied path stays healthy: domestic
     # sites go dark and everything else looks fine. Two consecutive failures plus a working proxy

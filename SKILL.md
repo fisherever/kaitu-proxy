@@ -161,6 +161,18 @@ The failure is invisible either way: the script exits 0 having done nothing. `k2
 
 *Hot reload is enough for rules.* `PUT /configs?force=true` (204) applies a rule-list edit immediately with zero packet loss — measured live: the new rule took effect at its index, domestic and proxied probes stayed green, SOCKS5 egress unchanged. Restarting mihomo for a rule change is unnecessary and carries its own risk (pitfall 15). Restart only for process-layer changes: the binary, interface detection, or `start-b.sh` itself.
 
+**19. Switching Kaitu between tun and proxy while mihomo runs silently halves the tunnel.** mihomo installs its default as a split: `0.0.0.0/1` and `128.0.0.0/1` both pointing at the TUN. Kaitu's TUN installs the *same two routes*, so when Kaitu tears down (tun→proxy, or an app upgrade that resets it to tun and back) it removes mihomo's copies along with its own. Whichever half disappears goes direct.
+
+The signature is a false calm: proxied hosts keep working, `k2b-node status` says connected, and a probe to `223.5.5.5` passes — because `223.5.5.5` is in the surviving upper half. What leaks is the lower half, `0.0.0.0`–`127.255.255.255`, which includes `8.8.8.8`, `1.1.1.1` and much of Cloudflare. Ask `dig @8.8.8.8 www.google.com`: a real IP instead of `198.18.x` means the tunnel is open on that side.
+
+Diagnose with the route table, not with connectivity:
+```
+netstat -rn -f inet | grep -E '^0\.0\.0\.0/1|^128\.0\.0\.0/1'
+```
+Both must be present and point at the TUN. The fix is a mihomo restart, which re-installs them. The watchdog now checks both halves every 60 s and restarts mihomo when one is missing (rate-limited to once per 5 min), and the acceptance check fails on it — the connectivity probes alone cannot see this.
+
+**A Kaitu app upgrade resets it to tun mode.** Every upgrade drops the proxy-mode config, kills the 1080 listener, and brings up Kaitu's own TUN, so the machine is on a different network shape until the keepalive fires (up to `StartInterval`, 120 s by default). Expect one short outage after any Kaitu update and verify `mode: proxy` afterwards; do not mistake it for a broken deployment.
+
 ## Other platforms
 
 The shape is unchanged; only the plumbing differs.

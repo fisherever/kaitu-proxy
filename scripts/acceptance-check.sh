@@ -145,9 +145,19 @@ sys.exit(1 if bad else 0)
 PY
 [ $? -eq 0 ] || FAIL=$((FAIL+1))
 
-echo "== 9. IPv6 closed =="
+echo "== 9. IPv6 and tunnel coverage =="
 V6=$(ifconfig 2>/dev/null | grep "inet6" | grep -vc "fe80\|::1\|fdfe\|fd7a")
 [ "$V6" -eq 0 ] && ok "no global IPv6 address" || bad "$V6 global IPv6 address(es) present - traffic can bypass the TUN"
+# mihomo splits the default into 0.0.0.0/1 + 128.0.0.0/1. If either is missing, that half of the
+# IPv4 space bypasses the tunnel entirely and DNS answers come back as real IPs — while proxied
+# hosts keep working, so nothing else looks wrong.
+LO=$(netstat -rn -f inet 2>/dev/null | grep -cE "^0\.0\.0\.0/1|^0/1")
+HI=$(netstat -rn -f inet 2>/dev/null | grep -cE "^128\.0\.0\.0/1|^128\.0/1")
+if [ "$LO" -ge 1 ] && [ "$HI" -ge 1 ]; then
+  ok "both half-space routes present (tunnel covers all IPv4)"
+else
+  bad "tunnel coverage broken: 0.0.0.0/1=$LO 128.0.0.0/1=$HI - half of IPv4 bypasses the TUN"
+fi
 python3 - <<'PY'
 import socket
 leak=False
