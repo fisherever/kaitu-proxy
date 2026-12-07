@@ -128,44 +128,63 @@ if [ "${MODE}" = "switch" ]; then
   launchctl bootout system/kaitu-watchdog 2>/dev/null || true
   launchctl bootout system/kaitu 2>/dev/null || true
 
-  # launchd gives a SIGTERMed job a 5 s cleanup window, and the replacement daemon binds the same
-  # two ports (:1777 control, :1080 SOCKS). Waiting only for lsof on :1777 is not enough — measured
-  # on the Air, the wrapper was spawned 57 ms after the SIGTERM and the new daemon died silently on
-  # the bind. Require the old process to be gone AND both ports free.
+  # launchd gives a SIGTERMed job a 5 s cleanup window, and k2 tears down QUIC transports before it
+  # exits — measured on the Air: SIGTERM at 16:14:32.7, the old daemon still holding :1777 past
+  # 16:14:43. `lsof -sTCP:LISTEN` and pgrep both reported it gone while the port was still bound,
+  # so a real bind probe is the only trustworthy test.
+  port_free() {
+    /usr/bin/python3 -c '
+import socket,sys
+s = socket.socket()
+try:
+    s.bind(("127.0.0.1", int(sys.argv[1])))
+    s.close()
+    sys.exit(0)
+except OSError:
+    sys.exit(1)
+' "$1" 2>/dev/null
+  }
   released=0
-  for _ in $(seq 1 30); do
-    if ! pgrep -f '/Applications/Kaitu\.app/Contents/MacOS/k2 run' >/dev/null 2>&1 \
-       && ! lsof -nP -iTCP:1777 -sTCP:LISTEN >/dev/null 2>&1 \
-       && ! lsof -nP -iTCP:1080 -sTCP:LISTEN >/dev/null 2>&1; then
+  for _ in $(seq 1 60); do
+    if port_free 1777 && port_free 1080; then
       released=1
       break
     fi
     sleep 0.5
   done
-  [ "${released}" = "1" ] || fail "old k2 still holds :1777 or :1080 after 15s"
+  [ "${released}" = "1" ] || fail "old k2 still holds :1777 or :1080 after 30s (bind probe failed)"
 
   echo "[2/5] Bootstrapping non-root LaunchAgent (${AGENT_LABEL}, uid=${USER_UID})..."
   launchctl bootout "gui/${USER_UID}/${AGENT_LABEL}" 2>/dev/null || true
   launchctl enable "gui/${USER_UID}/${AGENT_LABEL}" 2>/dev/null || true
   launchctl bootstrap "gui/${USER_UID}" "${AGENT_PLIST}" || fail "bootstrap ${AGENT_LABEL} failed"
 
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    lsof -nP -iTCP:1777 -sTCP:LISTEN >/dev/null 2>&1 && break
+  # The wrapper retries for ~30 s (6 attempts), so the gate must wait at least that long. Use a
+  # connect probe: `nc -z` works regardless of which user owns the listener.
+  for _ in $(seq 1 80); do
+    nc -z 127.0.0.1 1777 >/dev/null 2>&1 && break
     sleep 0.5
   done
 
   echo "[3/5] Verifying k2 process owner (expect ${USER_NAME})..."
-  if ! lsof -nP -iTCP:1777 -sTCP:LISTEN >/dev/null 2>&1; then
+  if ! nc -z 127.0.0.1 1777 >/dev/null 2>&1; then
     echo "    no listener on :1777 after bootstrap"
     echo "    agent state:"
     launchctl print "gui/${USER_UID}/${AGENT_LABEL}" 2>/dev/null \
       | grep -E "state = |last exit code|runs = " | sed 's/^/      /' || true
     echo "    k2-user.log tail:"
     tail -n 15 "${CFG_DIR}/k2-user.log" 2>/dev/null | sed 's/^/      /' || true
-    echo "    (k2 prints nothing when it cannot bind; an empty log with a fast exit means the port"
-    echo "     was still held, or the daemon was started without -c)"
+    echo "    k2 daemon log tail (this is where the real error is):"
+    tail -n 10 "${USER_HOME}/Library/Logs/kaitu/k2.log" 2>/dev/null | cut -c1-150 | sed 's/^/      /' || true
+    echo "    (k2 logs to ~/Library/Logs/kaitu/k2.log, not to stdout; a bind error there means the"
+    echo "     old daemon had not released the port, or the daemon was started without -c)"
   fi
+  # -sTCP:LISTEN matters: without it this also matches k2app's established client connection.
   K2_PID=$(lsof -nP -tiTCP:1777 -sTCP:LISTEN 2>/dev/null | head -n 1 || true)
+  if [ -z "${K2_PID}" ]; then
+    # root-owned listeners are visible to lsof; a user-owned one should be too. Fall back to pgrep.
+    K2_PID=$(pgrep -f "${K2_BIN} run -c" 2>/dev/null | head -n 1 || true)
+  fi
   K2_OWNER=$([ -n "${K2_PID}" ] && ps -o user= -p "${K2_PID}" | tr -d ' ' || echo "none")
   echo "    pid=${K2_PID:-none} owner=${K2_OWNER}"
   [ "${K2_OWNER}" = "${USER_NAME}" ] || fail "k2 owner is ${K2_OWNER}, expected ${USER_NAME}"
