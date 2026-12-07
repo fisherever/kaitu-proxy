@@ -128,11 +128,21 @@ if [ "${MODE}" = "switch" ]; then
   launchctl bootout system/kaitu-watchdog 2>/dev/null || true
   launchctl bootout system/kaitu 2>/dev/null || true
 
-  for _ in 1 2 3 4 5 6 7 8; do
-    lsof -nP -iTCP:1777 -sTCP:LISTEN >/dev/null 2>&1 || break
+  # launchd gives a SIGTERMed job a 5 s cleanup window, and the replacement daemon binds the same
+  # two ports (:1777 control, :1080 SOCKS). Waiting only for lsof on :1777 is not enough — measured
+  # on the Air, the wrapper was spawned 57 ms after the SIGTERM and the new daemon died silently on
+  # the bind. Require the old process to be gone AND both ports free.
+  released=0
+  for _ in $(seq 1 30); do
+    if ! pgrep -f '/Applications/Kaitu\.app/Contents/MacOS/k2 run' >/dev/null 2>&1 \
+       && ! lsof -nP -iTCP:1777 -sTCP:LISTEN >/dev/null 2>&1 \
+       && ! lsof -nP -iTCP:1080 -sTCP:LISTEN >/dev/null 2>&1; then
+      released=1
+      break
+    fi
     sleep 0.5
   done
-  lsof -nP -iTCP:1777 -sTCP:LISTEN >/dev/null 2>&1 && fail "port 1777 did not release"
+  [ "${released}" = "1" ] || fail "old k2 still holds :1777 or :1080 after 15s"
 
   echo "[2/5] Bootstrapping non-root LaunchAgent (${AGENT_LABEL}, uid=${USER_UID})..."
   launchctl bootout "gui/${USER_UID}/${AGENT_LABEL}" 2>/dev/null || true
@@ -145,6 +155,16 @@ if [ "${MODE}" = "switch" ]; then
   done
 
   echo "[3/5] Verifying k2 process owner (expect ${USER_NAME})..."
+  if ! lsof -nP -iTCP:1777 -sTCP:LISTEN >/dev/null 2>&1; then
+    echo "    no listener on :1777 after bootstrap"
+    echo "    agent state:"
+    launchctl print "gui/${USER_UID}/${AGENT_LABEL}" 2>/dev/null \
+      | grep -E "state = |last exit code|runs = " | sed 's/^/      /' || true
+    echo "    k2-user.log tail:"
+    tail -n 15 "${CFG_DIR}/k2-user.log" 2>/dev/null | sed 's/^/      /' || true
+    echo "    (k2 prints nothing when it cannot bind; an empty log with a fast exit means the port"
+    echo "     was still held, or the daemon was started without -c)"
+  fi
   K2_PID=$(lsof -nP -tiTCP:1777 -sTCP:LISTEN 2>/dev/null | head -n 1 || true)
   K2_OWNER=$([ -n "${K2_PID}" ] && ps -o user= -p "${K2_PID}" | tr -d ' ' || echo "none")
   echo "    pid=${K2_PID:-none} owner=${K2_OWNER}"
