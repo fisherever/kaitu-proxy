@@ -129,6 +129,21 @@ nic_is_wifi() {
     | awk -v d="$1" '/Hardware Port: (Wi-Fi|AirPort)/{f=1;next} f&&/Device:/{if($2==d)print "yes"; f=0}'
 }
 
+tun_iface() {
+  ifconfig 2>/dev/null | awk '/^utun[0-9]+:/{n=$1} /inet 198\.18\.0\.1 /{sub(":","",n); print n; exit}'
+}
+
+# Coverage is judged by where packets actually go, not by the shape of the route table.
+coverage_ok() {
+  local t i
+  t=$(tun_iface)
+  [ -n "$t" ] || return 1
+  for i in 1.1.1.1 8.8.8.8 200.0.0.1; do
+    [ "$(route get "$i" 2>/dev/null | awk '/interface:/{print $2}')" = "$t" ] || return 1
+  done
+  return 0
+}
+
 relink_link() {
   local nic; nic=$(default_nic)
   if [ -z "$nic" ]; then echo "    no default-route interface found, skipping rebuild"; return 1; fi
@@ -181,22 +196,25 @@ apply_dns || echo "warning: DNS not ready, the watchdog keeps retrying"
   while kill -0 $MP 2>/dev/null; do
     sleep 60
     rotate_log
-    # Tunnel coverage. mihomo installs 0.0.0.0/1 and 128.0.0.0/1 as a split default. Anything that
-    # removes one of them — notably Kaitu switching tun->proxy while mihomo runs, whose teardown
-    # takes the identical routes with it — silently halves the tunnel: the missing half goes
-    # direct and DNS answers come back as real IPs. Both halves must exist.
-    if ! netstat -rn -f inet 2>/dev/null | grep -qE "^0\.0\.0\.0/1|^0/1" || \
-       ! netstat -rn -f inet 2>/dev/null | grep -qE "^128\.0\.0\.0/1|^128\.0/1"; then
+    # Tunnel coverage. mihomo splits the default into 0.0.0.0/1 + 128.0.0.0/1. Anything that
+    # removes one half — notably Kaitu switching tun->proxy while mihomo runs, whose teardown
+    # takes the identical routes with it — sends that half of the IPv4 space out the physical
+    # NIC: DNS answers come back as real IPs and traffic goes direct.
+    # Test the routing decision, not the table: macOS prints the lower half as a ladder
+    # (1, 2/7, 4/6, 8/5, 16/4, 32/3, 64/2) and never as the literal "0.0.0.0/1".
+    if ! coverage_ok; then
       now=$(date +%s)
       last_route=$(cat "$D/.last-route-fix" 2>/dev/null || echo 0)
       if [ $((now - last_route)) -gt 300 ]; then
         echo "$now" > "$D/.last-route-fix"
-        echo "$(date '+%F %T') watchdog: tunnel half-space route missing, restarting mihomo"
-        netstat -rn -f inet 2>/dev/null | grep -E "^0\.0\.0\.0/1|^0/1|^128\.0\.0\.0/1|^128\.0/1" | sed 's/^/    /'
+        echo "$(date '+%F %T') watchdog: tunnel coverage incomplete, restarting mihomo"
+        for ip in 1.1.1.1 8.8.8.8 200.0.0.1; do
+          echo "    $ip -> $(route get "$ip" 2>/dev/null | awk '/interface:/{print $2}')"
+        done
         kill $MP 2>/dev/null
         exit 0
       fi
-      echo "$(date '+%F %T') watchdog: route missing but a restart was already tried within 5 min"
+      echo "$(date '+%F %T') watchdog: coverage incomplete but a restart was already tried within 5 min"
     fi
     # DIRECT egress health. A stale interface binding (USB NIC re-enumerated, Wi-Fi toggled off)
     # makes every DIRECT dial fail with ENETUNREACH while the proxied path stays healthy: domestic

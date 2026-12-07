@@ -148,15 +148,20 @@ PY
 echo "== 9. IPv6 and tunnel coverage =="
 V6=$(ifconfig 2>/dev/null | grep "inet6" | grep -vc "fe80\|::1\|fdfe\|fd7a")
 [ "$V6" -eq 0 ] && ok "no global IPv6 address" || bad "$V6 global IPv6 address(es) present - traffic can bypass the TUN"
-# mihomo splits the default into 0.0.0.0/1 + 128.0.0.0/1. If either is missing, that half of the
-# IPv4 space bypasses the tunnel entirely and DNS answers come back as real IPs — while proxied
-# hosts keep working, so nothing else looks wrong.
-LO=$(netstat -rn -f inet 2>/dev/null | grep -cE "^0\.0\.0\.0/1|^0/1")
-HI=$(netstat -rn -f inet 2>/dev/null | grep -cE "^128\.0\.0\.0/1|^128\.0/1")
-if [ "$LO" -ge 1 ] && [ "$HI" -ge 1 ]; then
-  ok "both half-space routes present (tunnel covers all IPv4)"
+# Coverage is judged by the routing decision, not by grepping the table: macOS prints mihomo's
+# 0.0.0.0/1 half as a ladder (1, 2/7, 4/6, 8/5, 16/4, 32/3, 64/2), never as the literal
+# "0.0.0.0/1", so a prefix grep reports a leak that is not there.
+TUN=$(ifconfig 2>/dev/null | awk '/^utun[0-9]+:/{n=$1} /inet 198\.18\.0\.1 /{sub(":","",n); print n; exit}')
+if [ -z "$TUN" ]; then
+  bad "cannot identify the TUN interface"
 else
-  bad "tunnel coverage broken: 0.0.0.0/1=$LO 128.0.0.0/1=$HI - half of IPv4 bypasses the TUN"
+  MISS=""
+  for ip in 1.1.1.1 8.8.8.8 64.0.0.1 128.0.0.1 200.0.0.1 223.5.5.5; do
+    i=$(route get "$ip" 2>/dev/null | awk '/interface:/{print $2}')
+    [ "$i" = "$TUN" ] || MISS="$MISS $ip(${i:-none})"
+  done
+  [ -z "$MISS" ] && ok "tunnel covers all IPv4 (6 probes -> $TUN)" \
+                 || bad "tunnel coverage broken, bypassing $TUN:$MISS"
 fi
 python3 - <<'PY'
 import socket
